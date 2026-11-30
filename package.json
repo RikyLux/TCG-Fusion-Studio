@@ -1,0 +1,19 @@
+{
+  "name": "tcg-fusion-studio",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Pokémon Infinite Fusion Illustrator — esplora fusioni e trasformale in illustrazioni per carte custom.",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c cyan,magenta \"npm run dev -w server\" \"npm run dev -w web\"",
+    "build": "npm run build -w server && npm run build -w web",
+    "test": "npm run test -w server",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7"
+  }
+}

@@ -1,0 +1,53 @@
+:root {
+  /* Superfici */
+  --bg: #0b0c14;
+  --bg-elevated: #12141f;
+  --surface: #171a28;
+  --surface-2: #1e2233;
+  --surface-3: #272c41;
+  --border: #2a2f45;
+  --border-strong: #3a4060;
+
+  /* Testo */
+  --text: #eef0f8;
+  --text-muted: #9097b3;
+  --text-faint: #646b88;
+
+  /* Accenti olografici */
+  --holo-1: #5ee7ff;
+  --holo-2: #a78bfa;
+  --holo-3: #ff7ac6;
+  --holo-gradient: linear-gradient(120deg, var(--holo-1), var(--holo-2) 50%, var(--holo-3));
+  --accent: #8b7bff;
+  --accent-strong: #a597ff;
+  --accent-soft: rgb(139 123 255 / 0.16);
+
+  /* Semantici */
+  --success: #3ddc97;
+  --success-soft: rgb(61 220 151 / 0.14);
+  --warning: #ffc861;
+  --warning-soft: rgb(255 200 97 / 0.14);
+  --danger: #ff6b81;
+  --danger-soft: rgb(255 107 129 / 0.14);
+  --info: #5ec8ff;
+  --info-soft: rgb(94 200 255 / 0.14);
+
+  /* Forma */
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 26px;
+  --shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+  --shadow-lg: 0 24px 60px rgb(0 0 0 / 0.5);
+  --ring: 0 0 0 3px rgb(139 123 255 / 0.45);
+
+  /* Tipografia */
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Space Grotesk", var(--font);
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+
+  /* Layout */
+  --topbar-h: 64px;
+  --page-max: 1440px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}

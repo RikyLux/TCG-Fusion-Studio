@@ -1,0 +1,9 @@
+{
+  "terminal.integrated.profiles.windows": {
+    "PowerShell (TCG Fusion Studio)": {
+      "source": "PowerShell",
+      "args": ["-NoExit", "-Command", "Set-Alias -Name npm -Value npm.cmd"]
+    }
+  },
+  "terminal.integrated.defaultProfile.windows": "PowerShell (TCG Fusion Studio)"
+}
