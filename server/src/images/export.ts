@@ -25,22 +25,16 @@ export interface ExportResult {
  * Se la banda aggiunta supera la soglia, l'export viene segnalato per revisione.
  */
 export async function exportCardArt(source: Buffer, options: ExportOptions): Promise<ExportResult> {
-  const width = Math.round(options.width);
-  const height = Math.round(width / CARD_RATIO);
-  const meta = await sharp(source).metadata();
-  const srcW = meta.width ?? width;
-  const srcH = meta.height ?? height;
-
-  const scale = Math.min(width / srcW, height / srcH);
-  const fitW = Math.round(srcW * scale);
-  const fitH = Math.round(srcH * scale);
+  const width = Math.round(options.width / 5) * 5;
+  const height = (width / 5) * 7;
+  const { data: foreground, info: { width: fitW, height: fitH } } = await sharp(source)
+    .autoOrient().resize(width, height, { fit: "inside", kernel: "lanczos3" }).png().toBuffer({ resolveWithObject: true });
   const paddingRatio = 1 - (fitW * fitH) / (width * height);
-
-  const foreground = await sharp(source).resize(fitW, fitH, { kernel: "lanczos3" }).png().toBuffer();
 
   let canvas: Sharp;
   if (options.background === "blur") {
     const backdrop = await sharp(source)
+      .autoOrient()
       .resize(width, height, { fit: "cover" })
       .blur(Math.max(8, width / 40))
       .modulate({ brightness: 0.85 })

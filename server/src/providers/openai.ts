@@ -1,3 +1,4 @@
+import { estimateUsageUsd } from "../analytics/pricing.js";
 import { config } from "../config.js";
 import { ProviderError } from "../lib/errors.js";
 import { toProviderError, wrapNetworkError } from "./http.js";
@@ -36,10 +37,12 @@ export class OpenAIImageProvider implements ImageProvider {
   }
 
   private async call(request: ImageRequest): Promise<ImageResult> {
+    if (!this.apiKey) throw new ProviderError("Configura OPENAI_API_KEY per generare immagini.", false);
     const form = new FormData();
     form.append("model", this.model);
     form.append("prompt", request.prompt);
     form.append("size", config.openai.imageSize);
+    if (config.openai.imageQuality) form.append("quality", config.openai.imageQuality);
     form.append("n", "1");
     request.images.forEach((image, index) => {
       const ext = image.mimeType.split("/")[1] ?? "png";
@@ -48,20 +51,25 @@ export class OpenAIImageProvider implements ImageProvider {
 
     let response: Response;
     try {
+      request.signal.throwIfAborted();
+      request.onSubmit?.();
       response = await fetch(`${config.openai.baseUrl}/images/edits`, {
         method: "POST",
         headers: { Authorization: `Bearer ${this.apiKey}` },
         body: form,
         signal: request.signal,
+        redirect: "error",
       });
     } catch (error) {
       wrapNetworkError("OpenAI", error, request.signal);
     }
-    if (!response.ok) throw await toProviderError("OpenAI", response);
+    if (!response.ok) throw await toProviderError("OpenAI", response, this.apiKey);
 
     const body = (await response.json()) as OpenAIImageResponse;
     const b64 = body.data?.[0]?.b64_json;
     if (!b64) throw new ProviderError("OpenAI: risposta senza immagine.", false);
-    return { data: Buffer.from(b64, "base64"), mimeType: "image/png", model: this.model, raw: { usage: body.usage } };
+    const costEstimate = config.openai.baseUrl === "https://api.openai.com/v1"
+      ? estimateUsageUsd(this.id, this.model, body.usage, new Date().toISOString()) : undefined;
+    return { data: Buffer.from(b64, "base64"), mimeType: "image/png", model: this.model, costEstimate, raw: { usage: body.usage } };
   }
 }

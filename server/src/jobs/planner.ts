@@ -17,7 +17,7 @@ export interface PlannedGeneration {
 }
 
 export function resolveProviders(choice: ProviderChoice): ProviderId[] {
-  return choice === "both" ? ["google", "openai"] : [choice];
+  return Array.isArray(choice) ? [...new Set(choice)] : choice === "both" ? ["google", "openai"] : [choice];
 }
 
 /**

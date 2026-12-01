@@ -1,14 +1,16 @@
 import clsx from "clsx";
 import { Bot, CheckCircle2, ChevronDown, PenLine, ShieldAlert, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { ArtConcept, PromptConflict, ProviderChoice, VariantKind } from "../../api/types";
+import type { ArtConcept, LoraAdapter, PromptConflict, ProviderStatus, VariantKind } from "../../api/types";
+import { defaultPixAI, validPixAI } from "../../components/PixAIFields";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Segmented } from "../../components/ui/Segmented";
 import { Stepper } from "../../components/ui/Stepper";
-import { providerLabel, variantLabel } from "../../lib/format";
+import { formatCost, providerLabel, selectedProviders, variantLabel } from "../../lib/format";
 import { DirectionFields } from "./DirectionFields";
 import { effectiveVariants, hasDirection, plannedJobCount, toIdeaInput, type IdeaDraft } from "./ideaDraft";
+import { LoraOptions } from "./LoraOptions";
 import { usePromptPreview } from "./usePromptPreview";
 
 interface IdeaCardProps {
@@ -16,6 +18,8 @@ interface IdeaCardProps {
   draft: IdeaDraft;
   concepts: ArtConcept[];
   lockedFeatures: string[];
+  providers: ProviderStatus[];
+  adapters: LoraAdapter[];
   active: boolean;
   canRemove: boolean;
   onActivate: () => void;
@@ -24,22 +28,22 @@ interface IdeaCardProps {
   onBlockingChange: (blocking: boolean) => void;
 }
 
-const PROVIDER_OPTIONS: ReadonlyArray<{ value: ProviderChoice; label: string }> = [
-  { value: "google", label: "Google" },
-  { value: "openai", label: "OpenAI" },
-  { value: "both", label: "Both" },
-];
-
-export function IdeaCard({ index, draft, concepts, lockedFeatures, active, canRemove, onActivate, onChange, onRemove, onBlockingChange }: IdeaCardProps) {
+export function IdeaCard({ index, draft, concepts, lockedFeatures, providers, adapters, active, canRemove, onActivate, onChange, onRemove, onBlockingChange }: IdeaCardProps) {
   const [showPrompt, setShowPrompt] = useState(false);
-  const input = useMemo(() => toIdeaInput(draft, { concepts, lockedFeatures }), [draft, concepts, lockedFeatures]);
+  const selected = selectedProviders(draft.providers);
+  const invalidPixAI = selected.includes("pixai") && !validPixAI(draft.pixai ?? defaultPixAI);
+  const input = useMemo(() => {
+    const idea = toIdeaInput(draft, { concepts, lockedFeatures });
+    return invalidPixAI ? { ...idea, providers: [] } : idea;
+  }, [draft, concepts, lockedFeatures, invalidPixAI]);
   const preview = usePromptPreview(input);
   const variants = effectiveVariants(draft);
   const jobCount = plannedJobCount(draft);
   const locked = draft.status === "submitting" || draft.status === "submitted";
 
   const blocking = preview.conflicts.filter((c) => !c.overridable || !draft.acceptedConflicts.includes(c.id));
-  useEffect(() => onBlockingChange(blocking.length > 0), [blocking.length, onBlockingChange]);
+  const isBlocking = blocking.length > 0 || invalidPixAI || !!preview.error || (preview.loading && selected.includes("flux"));
+  useEffect(() => onBlockingChange(isBlocking), [isBlocking, onBlockingChange]);
 
   const toggleVariant = (variant: VariantKind) => {
     const next = draft.variants.includes(variant) ? draft.variants.filter((v) => v !== variant) : [...draft.variants, variant];
@@ -147,12 +151,10 @@ export function IdeaCard({ index, draft, concepts, lockedFeatures, active, canRe
             <span className="field__label">Immagini per variante</span>
             <Stepper value={draft.quantity} min={1} max={4} onChange={(quantity) => onChange({ quantity })} label="Quantità" />
           </div>
-          <div className="option">
-            <span className="field__label">Provider</span>
-            <Segmented size="sm" label="Provider" value={draft.providers} options={PROVIDER_OPTIONS} onChange={(providers) => onChange({ providers })} />
-          </div>
         </div>
 
+        <LoraOptions draft={draft} providers={providers} adapters={adapters} onChange={onChange} disabled={locked} />
+        {preview.error && <p className="callout callout--danger small">{preview.error}</p>}
         {preview.conflicts.length > 0 && (
           <div className="conflicts" role="alert">
             {preview.conflicts.map((conflict) => (
@@ -181,7 +183,7 @@ export function IdeaCard({ index, draft, concepts, lockedFeatures, active, canRe
         <ChevronDown size={16} className="disclosure__icon" />
         Anteprima prompt finale
         <span className="muted">
-          ({variants.map((v) => variantLabel[v]).join(" + ")} · {draft.providers === "both" ? "Google + OpenAI" : providerLabel[draft.providers]})
+          ({variants.map((v) => variantLabel[v]).join(" + ")}{selected.length > 0 ? ` · ${selected.map((id) => providerLabel[id]).join(" + ")}` : ""})
         </span>
       </button>
       {showPrompt && (
@@ -193,7 +195,9 @@ export function IdeaCard({ index, draft, concepts, lockedFeatures, active, canRe
                 <div className="prompt-preview__head">
                   <Badge tone={p.variant === "creative" ? "info" : "accent"}>{variantLabel[p.variant]}</Badge>
                   <span className="muted small">
-                    {draft.providers === "both" ? "identico per Google e OpenAI" : providerLabel[p.provider]} · {p.promptVersion}
+                    {preview.prompts.filter((item) => item.prompt === p.prompt && item.variant === p.variant)
+                      .map((item) => `${providerLabel[item.provider]}${item.costEstimate == null ? "" : ` ${formatCost(item.costEstimate)}/immagine`}`)
+                      .filter((label, index, list) => list.indexOf(label) === index).join(" · ")} · {p.promptVersion}
                   </span>
                 </div>
                 <pre>{p.prompt}</pre>

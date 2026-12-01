@@ -3,10 +3,94 @@
  * Questo file deve contenere SOLO tipi: viene importato anche dal bundle React.
  */
 
-export type ProviderId = "google" | "openai";
-export type ProviderChoice = ProviderId | "both";
+export type ProviderId = "google" | "openai" | "flux" | "pixai";
+export type ProviderChoice = ProviderId | "both" | ProviderId[];
+export interface PixAIOptions {
+  loras: { versionId: string; weight: number }[];
+}
+export type FluxCheckpoint = "distilled" | "base";
+export type FluxQuality = "draft" | "standard" | "high";
+export type LoraKind = "sprite-to-art" | "style";
+export type DatasetSplit = "train" | "validation" | "test";
+
+export interface FluxOptions {
+  checkpoint: FluxCheckpoint;
+  quality: FluxQuality;
+  adapters: { id: string; scale: number }[];
+}
+
+export interface LoraValidation {
+  fidelity: number;
+  style: number;
+  variety: number;
+  reviewSeconds: number;
+  approvedCostUsd: number;
+  notes: string;
+}
+
+export interface LoraAdapter {
+  id: string;
+  name: string;
+  version: string;
+  kind: LoraKind;
+  checkpoint: FluxCheckpoint;
+  trigger: string;
+  datasetId: string | null;
+  trainingCostUsd: number | null;
+  validation: LoraValidation | null;
+  status: "unvalidated" | "ready";
+}
+
+export interface TrainingSample {
+  illustrationId: string;
+  fusionName: string;
+  spriteId: string;
+  spriteUrl: string;
+  illustrationUrl: string;
+  provider: ProviderId;
+  model: string;
+  credit: string;
+  instruction: string;
+  eligible: boolean;
+}
+
+export interface TrainingDataset {
+  id: string;
+  name: string;
+  createdAt: string;
+  counts: Record<DatasetSplit, number>;
+  omittedDuplicates: number;
+}
+
+export interface BenchmarkSample {
+  illustrationId: string;
+  fusionName: string;
+  split: Exclude<DatasetSplit, "train">;
+}
+
+export interface TrainingRun {
+  id: string;
+  datasetId: string;
+  kind: LoraKind;
+  name: string;
+  version: string;
+  trigger: string;
+  steps: number;
+  estimateUsd: number;
+  status: "quoted" | "submitting" | "queued" | "running" | "completed" | "failed" | "uncertain";
+  error: string | null;
+  adapterId: string | null;
+}
+
+export interface ExperimentsState {
+  samples: TrainingSample[];
+  datasets: TrainingDataset[];
+  adapters: LoraAdapter[];
+  runs: TrainingRun[];
+}
 
 export interface Pokemon {
+  generation?: number;
   id: number;
   name: string;
   spriteUrl: string | null;
@@ -96,6 +180,8 @@ export interface SpriteAnalysisResult {
   cached: boolean;
   /** true quando l'analisi è prodotta dal provider mock (nessuna API key). */
   mock: boolean;
+  costEstimate?: number;
+  actualCost?: number;
 }
 
 export interface IdeaInput {
@@ -105,6 +191,9 @@ export interface IdeaInput {
   variants: VariantKind[];
   providers: ProviderChoice;
   quantity: number;
+  flux?: FluxOptions;
+  pixai?: PixAIOptions;
+  compareFluxBaseline?: boolean;
   /** Concept autonomi (da analisi) da usare in modalità auto, uno per immagine. */
   autonomousConcepts?: ArtConcept[];
   lockedFeatures?: string[];
@@ -125,6 +214,7 @@ export interface PromptPreview {
   provider: ProviderId;
   prompt: string;
   promptVersion: string;
+  costEstimate?: number | null;
 }
 
 export interface PlannedJob {
@@ -148,6 +238,9 @@ export interface Job {
   maxAttempts: number;
   error: string | null;
   costEstimate: number | null;
+  direction?: ArtDirection;
+  flux?: FluxOptions & { weights: { name: string; version: string; kind: LoraKind; scale: number }[] };
+  pixai?: PixAIOptions;
   parentIllustrationId: string | null;
   createdAt: string;
   startedAt: string | null;
@@ -191,6 +284,34 @@ export interface GalleryFusion {
   ideas: GalleryIdea[];
 }
 
+export interface StudioAnalytics {
+  illustrations: number;
+  originals: number;
+  sprites: number;
+  catalogSprites: number;
+  pokemonSprites: number;
+  billing: ProviderBilling[];
+  reviews: Record<ReviewStatus, number>;
+  exports: number;
+  exportedCards: number;
+  recentSprites: { spriteId: string; name: string; illustrations: number; approved: number; latest: string }[];
+  usage: {
+    provider: ProviderId;
+    operation: JobKind | "analysis" | "training";
+    calls: number;
+    actualUsd: number | null;
+    estimatedUsd: number | null;
+    credits: number | null;
+    unknown: number;
+  }[];
+}
+
+export interface ProviderBilling {
+  provider: "google" | "openai";
+  configured: boolean;
+  report: { totalUsd: number | null; from: string; syncedAt: string } | null;
+}
+
 export interface QueueSummary {
   queued: number;
   running: number;
@@ -206,6 +327,10 @@ export interface Settings {
   perProviderConcurrency: number;
   exportWidth: number;
   exportBackground: "blur" | "solid";
+  fluxEnabled: boolean;
+  fluxBudgetUsd: number;
+  trainingBudgetUsd: number;
+  fluxDefaults: FluxOptions;
 }
 
 export interface ProviderStatus {
@@ -214,6 +339,7 @@ export interface ProviderStatus {
   model: string;
   configured: boolean;
   mock: boolean;
+  enabled?: boolean;
   pricePerImage: number | null;
   capabilities: ProviderCapabilities;
 }
@@ -223,6 +349,9 @@ export interface ProviderCapabilities {
   multipleReferences: boolean;
   editing: boolean;
   nativeAspectRatios: string[];
+  lora?: boolean;
+  qualities?: FluxQuality[];
+  dimensions?: { width: number; height: number }[];
 }
 
 export interface SettingsResponse {

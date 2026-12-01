@@ -1,148 +1,61 @@
-import { Bot, Images, PenLine, Sparkles } from "lucide-react";
-import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Images } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useGallery } from "../../api/hooks";
-import type { FusionSprite, GalleryFusion, GalleryIdea, Illustration, ProviderId, ReviewStatus, VariantKind } from "../../api/types";
-import { SpriteImage } from "../../components/SpriteImage";
-import { Badge } from "../../components/ui/Badge";
+import type { GalleryFusion, ProviderId, ReviewStatus } from "../../api/types";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Segmented } from "../../components/ui/Segmented";
 import { Spinner } from "../../components/ui/Spinner";
-import { formatArtists, formatSpriteId, providerLabel, timeAgo, variantLabel } from "../../lib/format";
+import { providerLabel } from "../../lib/format";
 import { CompareDialog } from "./CompareDialog";
-import { EditDialog, ExportDialog, RegenerateDialog } from "./dialogs";
-import { buildLineages, matchesReviewFilter } from "./lineage";
-import { LineageCard, type LineageAction } from "./LineageCard";
+import { EditDialog, ExportDialog, RegenerateDialog, TrainingSampleDialog } from "./dialogs";
+import type { LineageAction } from "./LineageCard";
+import { SpriteCollectionCard, SpriteCollectionDialog, type GalleryImage } from "./SpriteCollection";
 
 type ReviewFilter = ReviewStatus | "all";
 type ProviderFilter = ProviderId | "all";
 
-interface ActiveDialog {
-  action: LineageAction;
-  illustration: Illustration;
-  idea: GalleryIdea;
-  sprite: FusionSprite;
-}
-
-const DIRECTION_LABELS: Array<[keyof GalleryIdea["direction"], string]> = [
-  ["style", "Stile"],
-  ["background", "Sfondo"],
-  ["mood", "Atmosfera"],
-  ["lighting", "Luce"],
-  ["pose", "Posa"],
-];
-
-function IdeaSection({
-  idea,
-  sprite,
-  reviewFilter,
-  providerFilter,
-  onAction,
-}: {
-  idea: GalleryIdea;
-  sprite: FusionSprite;
-  reviewFilter: ReviewFilter;
-  providerFilter: ProviderFilter;
-  onAction: (dialog: ActiveDialog) => void;
-}) {
-  const lineages = useMemo(() => buildLineages(idea), [idea]);
-  const visible = lineages.filter((l) => matchesReviewFilter(l, reviewFilter) && (providerFilter === "all" || l.provider === providerFilter));
-  if (visible.length === 0) return null;
-
-  const variants = [...new Set(visible.map((l) => l.variant))] as VariantKind[];
-  const providers = (["google", "openai"] as const).filter((p) => visible.some((l) => l.provider === p));
-  const tags = DIRECTION_LABELS.filter(([key]) => idea.direction[key]);
-
-  return (
-    <section className="idea-section">
-      <header className="idea-section__header">
-        <h3>
-          {idea.mode === "auto" ? <Bot size={16} /> : <PenLine size={16} />} {idea.title}
-        </h3>
-        <span className="muted small">{timeAgo(idea.createdAt)}</span>
-        <div className="idea-section__tags">
-          {tags.map(([key, label]) => (
-            <span key={key} className="tag" title={label}>
-              {idea.direction[key]}
-            </span>
-          ))}
-        </div>
-      </header>
-
-      {variants.map((variant) => (
-        <div key={variant} className="variant-row">
-          <div className="variant-row__label">
-            <Badge tone={variant === "creative" ? "info" : "accent"} icon={variant === "creative" ? <Sparkles size={12} /> : <PenLine size={12} />}>
-              {variantLabel[variant]}
-            </Badge>
-          </div>
-          <div className="variant-row__columns" style={{ gridTemplateColumns: `repeat(${providers.length}, minmax(0, 1fr))` }}>
-            {providers.map((provider) => (
-              <div key={provider} className="provider-column">
-                <h4 className="provider-column__title">{providerLabel[provider]}</h4>
-                <div className="provider-column__cards">
-                  {visible
-                    .filter((l) => l.variant === variant && l.provider === provider)
-                    .map((lineage) => (
-                      <LineageCard
-                        key={lineage.id}
-                        lineage={lineage}
-                        onAction={(action, illustration) => onAction({ action, illustration, idea, sprite })}
-                      />
-                    ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      ))}
-    </section>
-  );
-}
-
-function FusionGroup({ group, ...rest }: { group: GalleryFusion; reviewFilter: ReviewFilter; providerFilter: ProviderFilter; onAction: (d: ActiveDialog) => void }) {
-  const approved = group.ideas.flatMap((i) => i.illustrations).filter((i) => i.reviewStatus === "approved").length;
-  return (
-    <section className="fusion-group">
-      <header className="fusion-group__header">
-        <SpriteImage src={group.sprite.url} alt={group.fusion.name} size={72} className="fusion-group__sprite" />
-        <div>
-          <h2>{group.fusion.name}</h2>
-          <p className="muted small">
-            {group.fusion.head.name} + {group.fusion.body.name} · <span className="mono">{formatSpriteId(group.sprite.id)}</span> · {formatArtists(group.sprite.artists)}
-          </p>
-        </div>
-        <div className="fusion-group__stats">
-          <Badge>{group.ideas.length} {group.ideas.length === 1 ? "idea" : "idee"}</Badge>
-          {approved > 0 && <Badge tone="success">{approved} approvate</Badge>}
-        </div>
-      </header>
-      {group.ideas.map((idea) => (
-        <IdeaSection key={idea.id} idea={idea} sprite={group.sprite} {...rest} />
-      ))}
-    </section>
-  );
+function collection(group: GalleryFusion, review: ReviewFilter, provider: ProviderFilter) {
+  const images: GalleryImage[] = [];
+  let hasUnfinishedJobs = false;
+  for (const idea of group.ideas) {
+    const jobs = new Map(idea.jobs.map((job) => [job.id, job]));
+    for (const illustration of idea.illustrations) {
+      const job = jobs.get(illustration.jobId);
+      if (job && (review === "all" || illustration.reviewStatus === review) && (provider === "all" || job.provider === provider)) {
+        images.push({ illustration, idea, job });
+      }
+    }
+    hasUnfinishedJobs ||= (review === "all" || review === "pending") && idea.jobs.some((job) =>
+      job.status !== "completed" && (provider === "all" || job.provider === provider));
+  }
+  images.sort((a, b) => b.illustration.createdAt.localeCompare(a.illustration.createdAt));
+  return { group, images, visible: images.length > 0 || hasUnfinishedJobs };
 }
 
 export function GalleryPage() {
   const { data, isLoading, error } = useGallery();
+  const [params, setParams] = useSearchParams();
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>("all");
   const [providerFilter, setProviderFilter] = useState<ProviderFilter>("all");
-  const [dialog, setDialog] = useState<ActiveDialog | null>(null);
-
-  // Il dialogo legge sempre i dati più recenti della galleria (nuove versioni, stato di revisione).
-  const freshIdea = dialog && data?.flatMap((g) => g.ideas).find((i) => i.id === dialog.idea.id);
-  const freshIllustration = freshIdea?.illustrations.find((i) => i.id === dialog?.illustration.id) ?? dialog?.illustration;
-  const dialogJob = freshIdea?.jobs.find((j) => j.id === freshIllustration?.jobId);
-  const close = () => setDialog(null);
+  const [dialog, setDialog] = useState<{ action: LineageAction; ideaId: string; imageId: string } | null>(null);
+  const [selectedImageId, setSelectedImageId] = useState<string>();
+  const collections = useMemo(() => data?.map((group) => collection(group, reviewFilter, providerFilter)) ?? [], [data, reviewFilter, providerFilter]);
+  const active = collections.find(({ group }) => group.sprite.id === params.get("sprite"));
+  const idea = active?.group.ideas.find((item) => item.id === dialog?.ideaId);
+  const illustration = idea?.illustrations.find((item) => item.id === dialog?.imageId);
+  const job = idea?.jobs.find((item) => item.id === illustration?.jobId);
+  const closeAction = useCallback(() => setDialog(null), []);
+  const closeCollection = useCallback(() => {
+    closeAction();
+    setSelectedImageId(undefined);
+    setParams({}, { replace: true });
+  }, [closeAction, setParams]);
 
   return (
     <div className="page gallery">
       <header className="page__header">
-        <div>
-          <span className="eyebrow">Results Gallery</span>
-          <h1>Revisione illustrazioni</h1>
-        </div>
+        <h1>Galleria</h1>
         <div className="gallery__filters">
           <Segmented
             size="sm"
@@ -163,44 +76,45 @@ export function GalleryPage() {
             onChange={setProviderFilter}
             options={[
               { value: "all", label: "Tutti" },
-              { value: "google", label: "Google" },
-              { value: "openai", label: "OpenAI" },
+              ...(Object.keys(providerLabel) as ProviderId[]).map((provider) => ({ value: provider, label: providerLabel[provider] })),
             ]}
           />
         </div>
       </header>
 
-      {isLoading && (
-        <div className="page--center">
-          <Spinner size={28} />
-        </div>
-      )}
+      {isLoading && <div className="page--center"><Spinner size={28} /></div>}
       {error && <p className="callout callout--danger">{error.message}</p>}
-      {data && data.length === 0 && (
+      {data && collections.every(({ visible }) => !visible) && (
         <EmptyState
           icon={<Images size={32} />}
-          title="Nessuna illustrazione ancora"
-          action={
-            <Link to="/" className="btn btn--primary btn--md">
-              <span>Vai all'Explorer</span>
-            </Link>
-          }
-        >
-          Accetta una fusione e metti in coda le prime idee: i risultati compariranno qui man mano che sono pronti.
-        </EmptyState>
+          title={data.length ? "Nessun risultato per questi filtri" : "Nessuna illustrazione ancora"}
+          action={data.length ? undefined : <Link to="/" className="btn btn--primary btn--md">Vai all'Explorer</Link>}
+        />
       )}
 
-      {data?.map((group) => (
-        <FusionGroup key={group.sprite.id} group={group} reviewFilter={reviewFilter} providerFilter={providerFilter} onAction={setDialog} />
-      ))}
+      <div className="gallery__collections">
+        {collections.filter(({ visible }) => visible).map(({ group, images }) => (
+          <SpriteCollectionCard key={group.sprite.id} group={group} images={images} onOpen={(id) => {
+            setSelectedImageId(id);
+            setParams({ sprite: group.sprite.id }, { replace: true });
+          }} />
+        ))}
+      </div>
 
-      {dialog && freshIllustration && freshIdea && dialogJob && (
+      {active && dialog && illustration && idea && job ? (
         <>
-          {dialog.action === "open" && <CompareDialog illustration={freshIllustration} idea={freshIdea} sprite={dialog.sprite} onClose={close} />}
-          {dialog.action === "edit" && <EditDialog illustration={freshIllustration} job={dialogJob} onClose={close} />}
-          {dialog.action === "regenerate" && <RegenerateDialog illustration={freshIllustration} job={dialogJob} idea={freshIdea} onClose={close} />}
-          {dialog.action === "export" && <ExportDialog illustration={freshIllustration} onClose={close} />}
+          {dialog.action === "open" && <CompareDialog illustration={illustration} idea={idea} fusion={active.group.fusion} sprite={active.group.sprite} onClose={closeAction} />}
+          {dialog.action === "edit" && <EditDialog illustration={illustration} job={job} onClose={closeAction} />}
+          {dialog.action === "regenerate" && <RegenerateDialog illustration={illustration} job={job} idea={idea} onClose={closeAction} />}
+          {dialog.action === "export" && <ExportDialog illustration={illustration} onClose={closeAction} />}
+          {dialog.action === "training" && <TrainingSampleDialog illustration={illustration} onClose={closeAction} />}
         </>
+      ) : active && (
+        <SpriteCollectionDialog key={active.group.sprite.id} group={active.group} images={active.images} initialImageId={selectedImageId}
+          onClose={closeCollection} onAction={(action, image) => {
+            setSelectedImageId(image.illustration.id);
+            setDialog({ action, ideaId: image.idea.id, imageId: image.illustration.id });
+          }} />
       )}
     </div>
   );

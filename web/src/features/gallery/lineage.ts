@@ -1,4 +1,4 @@
-import type { GalleryIdea, Illustration, Job, ProviderId, ReviewStatus, VariantKind } from "../../api/types";
+import type { GalleryIdea, Illustration, Job, ProviderId, VariantKind } from "../../api/types";
 
 /**
  * Una "linea" è una generazione originale con tutte le sue versioni successive
@@ -45,10 +45,4 @@ export function buildLineages(idea: GalleryIdea): Lineage[] {
 
   for (const lineage of lineages.values()) lineage.versions.sort((a, b) => a.version - b.version);
   return [...lineages.values()];
-}
-
-export function matchesReviewFilter(lineage: Lineage, filter: ReviewStatus | "all") {
-  if (filter === "all") return true;
-  if (lineage.versions.length === 0) return filter === "pending";
-  return lineage.versions.some((v) => v.reviewStatus === filter);
 }

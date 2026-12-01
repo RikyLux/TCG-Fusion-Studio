@@ -8,6 +8,8 @@ export const queryKeys = {
   settings: ["settings"] as const,
   summary: ["queue-summary"] as const,
   gallery: ["gallery"] as const,
+  experiments: ["experiments"] as const,
+  adapters: ["lora-adapters"] as const,
 };
 
 export function usePokemon() {
@@ -34,8 +36,18 @@ export function useFusion(headId: number | undefined, bodyId: number | undefined
   });
 }
 
+export function useSpriteFusion(id: string) {
+  return useQuery({
+    queryKey: ["sprite-fusion", id], queryFn: () => api.spriteFusion(id), staleTime: 5 * 60_000, retry: false,
+  });
+}
+
 export function useSettings() {
   return useQuery({ queryKey: queryKeys.settings, queryFn: api.settings, staleTime: 30_000 });
+}
+
+export function useAdapters(enabled = true) {
+  return useQuery({ queryKey: queryKeys.adapters, queryFn: api.adapters, enabled });
 }
 
 export function useUpdateSettings() {

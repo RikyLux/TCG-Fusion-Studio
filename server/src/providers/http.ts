@@ -1,22 +1,28 @@
 import { ProviderError } from "../lib/errors.js";
 
 /** Traduce una risposta HTTP non-OK in un ProviderError con semantica di retry. */
-export async function toProviderError(provider: string, response: Response): Promise<ProviderError> {
-  let detail = "";
+export async function toProviderError(provider: string, response: Response, credential?: string): Promise<ProviderError> {
+  const raw = await response.text().catch(() => "");
+  let detail = raw;
+  let code = "";
   try {
-    const body = (await response.json()) as { error?: { message?: string } };
-    detail = body.error?.message ?? "";
-  } catch {
-    detail = await response.text().catch(() => "");
-  }
-  const retryAfter = Number(response.headers.get("retry-after"));
-  const retryable = response.status === 429 || response.status === 408 || response.status >= 500;
+    const body = JSON.parse(raw) as { error?: { message?: string; code?: string }; message?: string; code?: string };
+    const error = body?.error ?? body;
+    detail = typeof error?.message === "string" ? error.message : "";
+    code = error?.code ?? "";
+  } catch { /* risposta non JSON */ }
+  if (credential) detail = detail.split(credential).join("[redacted]");
+  const after = response.headers.get("retry-after");
+  const seconds = Number(after);
+  const retryAfterMs = after && !Number.isFinite(seconds) ? Date.parse(after) - Date.now() : seconds * 1000;
+  const balanceExhausted = code === "insufficient_quota" || code === "INSUFFICIENT_BALANCE";
+  const retryable = (response.status === 429 && !balanceExhausted) || response.status === 408 || response.status >= 500;
   const label =
     response.status === 429 ? "rate limit raggiunto" : response.status >= 500 ? "errore del servizio" : "richiesta rifiutata";
   return new ProviderError(
     `${provider}: ${label} (HTTP ${response.status})${detail ? ` — ${detail.slice(0, 300)}` : ""}`,
     retryable,
-    Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : undefined,
+    Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? retryAfterMs : undefined,
   );
 }
 

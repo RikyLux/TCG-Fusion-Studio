@@ -7,11 +7,18 @@ import { config } from "../config.js";
 export const imageStorage = {
   async save(id: string, data: Buffer) {
     await fs.mkdir(config.imagesDir, { recursive: true });
-    // Normalizza in PNG (i provider possono restituire JPEG o WebP) conservando la risoluzione originale.
-    const image = sharp(data);
-    const { width = null, height = null } = await image.metadata();
-    const file = `${id}.png`;
-    await image.png().toFile(path.join(config.imagesDir, file));
+    const { width, height, format } = await sharp(data).metadata();
+    if (!width || !height || !format || !["png", "jpeg", "webp"].includes(format)) {
+      throw new Error("Il provider ha restituito un formato immagine non supportato.");
+    }
+    const file = `${id}.${format === "jpeg" ? "jpg" : format}`;
+    const target = this.resolve(file);
+    try {
+      await fs.writeFile(`${target}.tmp`, data);
+      await fs.rename(`${target}.tmp`, target);
+    } finally {
+      await fs.rm(`${target}.tmp`, { force: true });
+    }
     return { file, width, height };
   },
 
@@ -23,5 +30,10 @@ export const imageStorage = {
 
   read(file: string) {
     return fs.readFile(this.resolve(file));
+  },
+
+  mimeType(file: string) {
+    const extension = path.extname(file);
+    return extension === ".jpg" || extension === ".jpeg" ? "image/jpeg" : extension === ".webp" ? "image/webp" : "image/png";
   },
 };

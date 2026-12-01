@@ -1,3 +1,4 @@
+import { estimateUsageUsd } from "../analytics/pricing.js";
 import { config } from "../config.js";
 import { ProviderError } from "../lib/errors.js";
 import { toProviderError, wrapNetworkError } from "./http.js";
@@ -5,6 +6,7 @@ import type { AnalysisProvider, ImageInput, ImageProvider, ImageRequest, ImageRe
 
 interface GeminiPart {
   text?: string;
+  thought?: boolean;
   inlineData?: { mimeType: string; data: string };
 }
 
@@ -12,6 +14,7 @@ interface GeminiResponse {
   candidates?: Array<{ content?: { parts?: GeminiPart[] }; finishReason?: string }>;
   promptFeedback?: { blockReason?: string };
   usageMetadata?: Record<string, unknown>;
+  modelVersion?: string;
 }
 
 async function generateContent(
@@ -20,19 +23,24 @@ async function generateContent(
   parts: Array<Record<string, unknown>>,
   generationConfig: Record<string, unknown>,
   signal: AbortSignal,
+  onSubmit?: () => void,
 ): Promise<GeminiResponse> {
+  if (!apiKey) throw new ProviderError("Configura GOOGLE_API_KEY per usare Gemini.", false);
   let response: Response;
   try {
+    signal.throwIfAborted();
+    onSubmit?.();
     response = await fetch(`${config.google.baseUrl}/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig }),
       signal,
+      redirect: "error",
     });
   } catch (error) {
     wrapNetworkError("Google", error, signal);
   }
-  if (!response.ok) throw await toProviderError("Google", response);
+  if (!response.ok) throw await toProviderError("Google", response, apiKey);
   return (await response.json()) as GeminiResponse;
 }
 
@@ -70,14 +78,15 @@ export class GoogleImageProvider implements ImageProvider {
       this.apiKey,
       this.model,
       [{ text: request.prompt }, ...request.images.map(imagePart)],
-      { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: config.google.aspectRatio } },
+      { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: config.google.aspectRatio, imageSize: config.google.imageSize } },
       request.signal,
+      request.onSubmit,
     );
     if (body.promptFeedback?.blockReason) {
       throw new ProviderError(`Google: richiesta bloccata (${body.promptFeedback.blockReason}).`, false);
     }
     const candidate = body.candidates?.[0];
-    const image = candidate?.content?.parts?.find((p) => p.inlineData?.data)?.inlineData;
+    const image = candidate?.content?.parts?.find((p) => !p.thought && p.inlineData?.data)?.inlineData;
     if (!image) {
       const text = candidate?.content?.parts?.find((p) => p.text)?.text;
       throw new ProviderError(
@@ -89,8 +98,14 @@ export class GoogleImageProvider implements ImageProvider {
       data: Buffer.from(image.data, "base64"),
       mimeType: image.mimeType,
       model: this.model,
-      raw: { usage: body.usageMetadata },
+      costEstimate: this.estimate(body),
+      raw: { usage: body.usageMetadata, modelVersion: body.modelVersion },
     };
+  }
+
+  private estimate(body: GeminiResponse) {
+    if (config.google.baseUrl !== "https://generativelanguage.googleapis.com/v1beta") return;
+    return estimateUsageUsd(this.id, body.modelVersion ?? this.model, body.usageMetadata, new Date().toISOString());
   }
 }
 
@@ -100,7 +115,7 @@ export class GoogleAnalysisProvider implements AnalysisProvider {
 
   constructor(private readonly apiKey: string) {}
 
-  async analyze(image: ImageInput, prompt: string, signal: AbortSignal): Promise<string> {
+  async analyze(image: ImageInput, prompt: string, signal: AbortSignal) {
     const body = await generateContent(
       this.apiKey,
       this.model,
@@ -108,8 +123,10 @@ export class GoogleAnalysisProvider implements AnalysisProvider {
       { responseMimeType: "application/json", temperature: 0.9 },
       signal,
     );
-    const text = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("");
+    const text = body.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("");
     if (!text) throw new ProviderError("Google: analisi senza contenuto.", false);
-    return text;
+    const costEstimate = config.google.baseUrl === "https://generativelanguage.googleapis.com/v1beta"
+      ? estimateUsageUsd("google", body.modelVersion ?? this.model, body.usageMetadata, new Date().toISOString()) : undefined;
+    return { text, model: body.modelVersion, usage: body.usageMetadata, costEstimate: costEstimate ?? config.google.pricePerAnalysis ?? undefined };
   }
 }

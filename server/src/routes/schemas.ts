@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { MAX_QUANTITY } from "../jobs/planner.js";
+import { fluxOptionsSchema } from "../experiments/fluxConfig.js";
+import { pixaiOptionsSchema } from "../providers/pixai.js";
+import { providerChoiceSchema as providerChoice, providerIdSchema as providerId } from "../settings.js";
 
 const field = z.string().max(400).optional();
 
@@ -25,9 +28,6 @@ const conceptSchema = z.object({
   direction: directionSchema.partial(),
 });
 
-export const providerChoice = z.enum(["google", "openai", "both"]);
-export const providerId = z.enum(["google", "openai"]);
-
 export const ideaInputSchema = z.object({
   title: z.string().max(80).optional(),
   mode: z.enum(["auto", "custom"]),
@@ -35,6 +35,9 @@ export const ideaInputSchema = z.object({
   variants: z.array(z.enum(["creative", "guided"])).max(2).default([]),
   providers: providerChoice,
   quantity: z.number().int().min(1).max(MAX_QUANTITY),
+  flux: fluxOptionsSchema.optional(),
+  pixai: pixaiOptionsSchema.optional(),
+  compareFluxBaseline: z.boolean().optional(),
   autonomousConcepts: z.array(conceptSchema).max(5).optional(),
   lockedFeatures: z.array(z.string().max(160)).max(10).optional(),
   acceptedConflicts: z.array(z.string().max(60)).max(10).optional(),
@@ -59,11 +62,15 @@ export const reviewSchema = z.object({ status: z.enum(["pending", "approved", "r
 export const editSchema = z.object({
   instructions: z.string().min(1).max(1200),
   provider: providerId.optional(),
+  pixai: pixaiOptionsSchema.optional(),
   requestKey,
 });
 
 export const regenerateSchema = z.object({
   direction: directionSchema.optional(),
   provider: providerId.optional(),
+  acceptedConflicts: z.array(z.string().max(60)).max(10).optional(),
+  flux: fluxOptionsSchema.optional(),
+  pixai: pixaiOptionsSchema.optional(),
   requestKey,
 });

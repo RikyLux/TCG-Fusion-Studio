@@ -1,14 +1,19 @@
-import { ArrowLeftRight, Check, Dices, X } from "lucide-react";
-import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowLeftRight, Check, Dices, Grid2X2, X } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { usePokemon } from "../../api/hooks";
+import { queryKeys, usePokemon } from "../../api/hooks";
 import { Button } from "../../components/ui/Button";
 import { FusionStage } from "./FusionStage";
+import { RandomFusionDialog } from "./RandomFusionDialog";
 import { SideCard } from "./SideCard";
 import { useExplorer } from "./useExplorer";
 
 export function ExplorerPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [showBatch, setShowBatch] = useState(false);
+  const closeBatch = useCallback(() => setShowBatch(false), []);
   const { data: pokemon = [] } = usePokemon();
   const explorer = useExplorer();
   const { fusion, sprite, locks, randomizing } = explorer;
@@ -27,7 +32,7 @@ export function ExplorerPage() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      if (target.closest("input, textarea, select, [role=dialog]") || event.metaKey || event.ctrlKey || event.altKey || event.repeat || randomizing) return;
+      if (showBatch || target.closest("input, textarea, select, [role=dialog]") || event.metaKey || event.ctrlKey || event.altKey || event.repeat || randomizing) return;
       const key = event.key.toLowerCase();
       if (key === "a" && canAccept) accept();
       else if (key === "x" && !bothLocked) reject();
@@ -93,6 +98,10 @@ export function ExplorerPage() {
             loading={randomizing} disabled={bothLocked} title={bothLocked ? "Sblocca almeno un lato per randomizzare" : undefined}>
             Randomizza
           </Button>
+          <Button icon={<Grid2X2 size={17} />} onClick={() => setShowBatch(true)} disabled={bothLocked || randomizing}
+            aria-haspopup="dialog" aria-expanded={showBatch}>
+            Random 10
+          </Button>
           <Button variant="success" icon={<Check size={18} />} onClick={accept} disabled={!canAccept}>
             Accetta
           </Button>
@@ -101,6 +110,20 @@ export function ExplorerPage() {
           Inverti testa e corpo
         </Button>
       </footer>
+      {showBatch && <RandomFusionDialog
+        filters={{
+          headId: locks.head ? explorer.headId : undefined,
+          bodyId: locks.body ? explorer.bodyId : undefined,
+          customOnly: explorer.customOnly,
+          exclude: explorer.headId !== undefined && explorer.bodyId !== undefined ? { headId: explorer.headId, bodyId: explorer.bodyId } : undefined,
+        }}
+        onClose={closeBatch}
+        onSelect={(next, reference) => {
+          queryClient.setQueryData(queryKeys.fusion(reference.headId, reference.bodyId), next);
+          explorer.setPair(reference.headId, reference.bodyId, reference.id);
+          closeBatch();
+        }}
+      />}
     </div>
   );
 }

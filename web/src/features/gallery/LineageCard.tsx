@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Ban, Check, Download, Expand, PencilLine, RefreshCw, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { Ban, Check, Download, Expand, FlaskConical, PencilLine, RefreshCw, RotateCcw, TriangleAlert, X } from "lucide-react";
 import { useState } from "react";
 import { api } from "../../api/client";
 import { useInvalidateQueue, useReview } from "../../api/hooks";
@@ -8,10 +8,10 @@ import { Badge, type Tone } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Spinner } from "../../components/ui/Spinner";
 import { useToast } from "../../components/ui/Toast";
-import { formatCost, jobStatusLabel, providerLabel, reviewLabel } from "../../lib/format";
+import { formatCost, formatPixAICredits, jobStatusLabel, providerLabel, reviewLabel, variantLabel } from "../../lib/format";
 import type { Lineage } from "./lineage";
 
-export type LineageAction = "open" | "edit" | "regenerate" | "export";
+export type LineageAction = "open" | "edit" | "regenerate" | "export" | "training";
 
 interface LineageCardProps {
   lineage: Lineage;
@@ -54,18 +54,22 @@ function JobState({ job }: { job: Job }) {
 }
 
 export function LineageCard({ lineage, onAction }: LineageCardProps) {
-  const review = useReview();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const latest = lineage.versions.at(-1);
   const current = lineage.versions.find((v) => v.id === selectedId) ?? latest;
-  const mock = current?.metadata.mock === true;
+  const cost = typeof current?.metadata.actualCost === "number" ? current.metadata.actualCost : null;
+  const estimate = typeof current?.metadata.costEstimate === "number" ? current.metadata.costEstimate
+    : !current || current.jobId === lineage.rootJob.id ? lineage.rootJob.costEstimate : null;
+  const flux = current ? current.metadata.flux as Job["flux"] : lineage.rootJob.flux;
+  const producer = current?.metadata.provider as Job["provider"] | undefined;
+  const credits = typeof current?.metadata.creditsUsed === "number" ? current.metadata.creditsUsed : null;
 
   return (
     <article className={clsx("result-card", current && `is-${current.reviewStatus}`)}>
       <div className="result-card__media">
         {current ? (
           <button type="button" className="result-card__image" onClick={() => onAction("open", current)} aria-label="Apri a risoluzione piena">
-            <img src={current.url} alt={`Illustrazione ${providerLabel[lineage.provider]} v${current.version}`} loading="lazy" />
+            <img src={current.url} alt={`Illustrazione ${providerLabel[producer ?? lineage.provider]} v${current.version}`} loading="lazy" />
           </button>
         ) : (
           <JobState job={lineage.rootJob} />
@@ -80,7 +84,6 @@ export function LineageCard({ lineage, onAction }: LineageCardProps) {
 
         <div className="result-card__badges">
           {current && <Badge tone={reviewTone[current.reviewStatus]}>{reviewLabel[current.reviewStatus]}</Badge>}
-          {mock && <Badge tone="warning">mock</Badge>}
         </div>
       </div>
 
@@ -92,8 +95,13 @@ export function LineageCard({ lineage, onAction }: LineageCardProps) {
 
       <div className="result-card__footer">
         <div className="result-card__info">
-          <span className="mono small">{lineage.rootJob.model}</span>
-          <span className="muted small">costo {formatCost(lineage.rootJob.costEstimate)}</span>
+          <strong className="small">{providerLabel[producer ?? lineage.provider]} · {variantLabel[lineage.variant]}</strong>
+          <span className="mono small">{String(current?.metadata.model ?? lineage.rootJob.model)}</span>
+          <span className="muted small">{credits !== null ? formatPixAICredits(credits)
+            : (producer ?? lineage.provider) === "pixai" ? "Crediti PixAI n/d"
+            : `${cost === null ? "Stima" : "Costo effettivo"} ${formatCost(cost ?? estimate)}`}</span>
+          {flux && <span className="small">{flux.checkpoint === "base" ? "Base" : "Distilled"} · {flux.weights.length
+            ? flux.weights.map((adapter) => `${adapter.name} ${adapter.version} · ×${adapter.scale}`).join(" + ") : "Senza LoRA"}</span>}
         </div>
 
         {lineage.versions.length > 1 && (
@@ -114,50 +122,63 @@ export function LineageCard({ lineage, onAction }: LineageCardProps) {
           </div>
         )}
 
-        {current && (
-          <div className="result-card__actions">
-            <Button
-              size="sm"
-              variant={current.reviewStatus === "approved" ? "success" : "ghost"}
-              iconOnly
-              icon={<Check size={15} />}
-              onClick={() => review.mutate({ id: current.id, status: current.reviewStatus === "approved" ? "pending" : "approved" })}
-              aria-pressed={current.reviewStatus === "approved"}
-            >
-              Approva
-            </Button>
-            <Button
-              size="sm"
-              variant={current.reviewStatus === "rejected" ? "danger" : "ghost"}
-              iconOnly
-              icon={<X size={15} />}
-              onClick={() => review.mutate({ id: current.id, status: current.reviewStatus === "rejected" ? "pending" : "rejected" })}
-              aria-pressed={current.reviewStatus === "rejected"}
-            >
-              Scarta
-            </Button>
-            <span className="result-card__spacer" />
-            <Button size="sm" variant="ghost" iconOnly icon={<PencilLine size={15} />} onClick={() => onAction("edit", current)}>
-              Richiedi modifiche
-            </Button>
-            <Button size="sm" variant="ghost" iconOnly icon={<RefreshCw size={15} />} onClick={() => onAction("regenerate", current)}>
-              Rigenera da zero
-            </Button>
-            <Button size="sm" variant="ghost" iconOnly icon={<Expand size={15} />} onClick={() => onAction("open", current)}>
-              Confronta
-            </Button>
-            <Button
-              size="sm"
-              variant={current.reviewStatus === "approved" ? "primary" : "ghost"}
-              iconOnly
-              icon={<Download size={15} />}
-              onClick={() => onAction("export", current)}
-            >
-              Esporta
-            </Button>
-          </div>
-        )}
+        {current && <IllustrationActions illustration={current} onAction={(action) => onAction(action, current)} />}
       </div>
     </article>
+  );
+}
+
+export function IllustrationActions({ illustration: current, onAction }: {
+  illustration: Illustration;
+  onAction: (action: LineageAction) => void;
+}) {
+  const review = useReview();
+  return (
+    <div className="result-card__actions">
+      <Button
+        size="sm"
+        variant={current.reviewStatus === "approved" ? "success" : "ghost"}
+        iconOnly
+        icon={<Check size={15} />}
+        onClick={() => review.mutate({ id: current.id, status: current.reviewStatus === "approved" ? "pending" : "approved" })}
+        aria-pressed={current.reviewStatus === "approved"}
+      >
+        Approva
+      </Button>
+      <Button
+        size="sm"
+        variant={current.reviewStatus === "rejected" ? "danger" : "ghost"}
+        iconOnly
+        icon={<X size={15} />}
+        onClick={() => review.mutate({ id: current.id, status: current.reviewStatus === "rejected" ? "pending" : "rejected" })}
+        aria-pressed={current.reviewStatus === "rejected"}
+      >
+        Scarta
+      </Button>
+      <span className="result-card__spacer" />
+      <Button size="sm" variant="ghost" iconOnly icon={<PencilLine size={15} />} onClick={() => onAction("edit")}>
+        Richiedi modifiche
+      </Button>
+      <Button size="sm" variant="ghost" iconOnly icon={<RefreshCw size={15} />} onClick={() => onAction("regenerate")}>
+        Rigenera da zero
+      </Button>
+      <Button size="sm" variant="ghost" iconOnly icon={<Expand size={15} />} onClick={() => onAction("open")}>
+        Confronta
+      </Button>
+      {current.reviewStatus === "approved" && current.metadata.mock === false && (
+        <Button size="sm" variant="ghost" iconOnly icon={<FlaskConical size={15} />} onClick={() => onAction("training")}>
+          Dataset training
+        </Button>
+      )}
+      <Button
+        size="sm"
+        variant={current.reviewStatus === "approved" ? "primary" : "ghost"}
+        iconOnly
+        icon={<Download size={15} />}
+        onClick={() => onAction("export")}
+      >
+        Esporta
+      </Button>
+    </div>
   );
 }

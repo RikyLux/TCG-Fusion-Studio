@@ -117,4 +117,76 @@ CREATE TABLE IF NOT EXISTS settings (
   key    TEXT PRIMARY KEY,
   value  TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sprite_analysis_details (
+  cache_key TEXT PRIMARY KEY REFERENCES sprite_analyses(cache_key) ON DELETE CASCADE,
+  metadata  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS job_external_requests (
+  job_id     TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS api_usage (
+  id             TEXT PRIMARY KEY,
+  provider       TEXT NOT NULL,
+  operation      TEXT NOT NULL,
+  actual_cost    REAL,
+  cost_estimate  REAL,
+  credits        REAL,
+  created_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS card_exports (
+  id              INTEGER PRIMARY KEY,
+  illustration_id TEXT NOT NULL REFERENCES illustrations(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_card_exports_illustration ON card_exports(illustration_id);
+
+CREATE TABLE IF NOT EXISTS training_samples (
+  illustration_id TEXT PRIMARY KEY REFERENCES illustrations(id) ON DELETE CASCADE,
+  permission      TEXT NOT NULL,
+  instruction     TEXT NOT NULL,
+  created_at      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS training_datasets (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  manifest   TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lora_adapters (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  version     TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  checkpoint  TEXT NOT NULL,
+  trigger     TEXT NOT NULL,
+  weights_url TEXT NOT NULL,
+  dataset_id  TEXT REFERENCES training_datasets(id),
+  cost_usd    REAL,
+  validation  TEXT,
+  UNIQUE(name, version)
+);
+
+CREATE TABLE IF NOT EXISTS training_runs (
+  id          TEXT PRIMARY KEY,
+  dataset_id  TEXT NOT NULL REFERENCES training_datasets(id),
+  kind        TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  version     TEXT NOT NULL,
+  trigger     TEXT NOT NULL,
+  steps       INTEGER NOT NULL,
+  estimate    REAL NOT NULL,
+  status      TEXT NOT NULL,
+  request_id  TEXT,
+  adapter_id  TEXT REFERENCES lora_adapters(id),
+  error       TEXT,
+  created_at  TEXT NOT NULL,
+  submitted_at TEXT,
+  UNIQUE(name, version)
+);
 `;

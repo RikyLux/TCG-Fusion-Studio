@@ -1,9 +1,12 @@
-import type { FusionSprite, JobStatus, ProviderId, ReviewStatus, VariantKind } from "../api/types";
+import type { FusionSprite, JobStatus, ProviderChoice, ProviderId, ReviewStatus, VariantKind } from "../api/types";
 
 /** Chiave di idempotenza generata dal client: lo stesso invio ripetuto non crea duplicati. */
 export const newRequestKey = () => crypto.randomUUID();
 
-export const providerLabel: Record<ProviderId, string> = { google: "Google", openai: "OpenAI" };
+export const providerLabel: Record<ProviderId, string> = { google: "Google", openai: "OpenAI", flux: "FLUX Klein", pixai: "PixAI" };
+export const formatPixAICredits = (value: number) => `${value.toLocaleString("it-IT")} crediti PixAI`;
+export const selectedProviders = (choice: ProviderChoice): ProviderId[] =>
+  Array.isArray(choice) ? choice : choice === "both" ? ["google", "openai"] : [choice];
 export const variantLabel: Record<VariantKind, string> = { creative: "AI Creative", guided: "User Guided" };
 
 export const jobStatusLabel: Record<JobStatus, string> = {

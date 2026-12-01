@@ -4,9 +4,11 @@ import { getDb, json, now, type Database } from "../db/index.js";
 import type {
   ArtConcept,
   ArtDirection,
+  FluxOptions,
   GalleryFusion,
   IdeaInput,
   JobKind,
+  PixAIOptions,
   PromptConflict,
   PromptPreview,
   ProviderId,
@@ -15,9 +17,11 @@ import type {
 } from "../domain.js";
 import { AppError, badRequest } from "../lib/errors.js";
 import { hash, newId } from "../lib/ids.js";
-import { buildEditPrompt, buildGenerationPrompt, cleanDirection, detectConflicts } from "../prompts/builder.js";
+import { buildEditPrompt, buildGenerationPrompt, cleanDirection, detectConflicts, withFluxAdapters } from "../prompts/builder.js";
 import { PROMPT_VERSION } from "../prompts/templates.js";
-import { getImageProvider } from "../providers/registry.js";
+import { getImageProvider, providerConfigured } from "../providers/registry.js";
+import { estimateFlux, fluxEndpoint, type ResolvedFlux } from "../experiments/fluxConfig.js";
+import { LoraLibrary } from "../experiments/loraLibrary.js";
 import { planGenerations, resolveProviders, resolveVariants } from "./planner.js";
 import { JobRepository, toIdea, toIllustration, toJob, type IdeaRow, type IllustrationRow, type JobRef, type JobRow } from "./repository.js";
 
@@ -33,18 +37,48 @@ interface EnqueueInput {
   idempotencyKey: string;
 }
 
+interface GenerationContext {
+  direction?: ArtDirection;
+  concept?: ArtConcept | null;
+  lockedFeatures?: string[];
+  acceptedConflicts?: string[];
+  flux?: FluxOptions;
+  pixai?: PixAIOptions;
+}
+
 /**
  * Logica applicativa dello studio: idee, job, revisione.
  * Le route HTTP sono solo un sottile strato di validazione sopra questa classe.
  */
 export class StudioService {
   readonly repo: JobRepository;
+  private readonly loras: LoraLibrary;
 
   constructor(
     private readonly db: Database = getDb(),
     private readonly catalog = new CatalogService(db),
   ) {
     this.repo = new JobRepository(db);
+    this.loras = new LoraLibrary(db);
+  }
+
+  private plan(input: IdeaInput) {
+    const items = planGenerations(input);
+    const fluxJobs = items.filter(({ provider }) => provider === "flux").length;
+    const flux = fluxJobs ? this.loras.forGeneration(input.flux, fluxJobs, input.compareFluxBaseline) : undefined;
+    type Item = typeof items[number];
+    const enrich = (item: Item, options?: ResolvedFlux, baseline = false) => ({
+      ...item, baseline,
+      prompt: options ? withFluxAdapters(item.prompt, options.weights) : item.prompt,
+      params: { ...item.params, flux: options, pixai: item.provider === "pixai" ? input.pixai : undefined },
+      costEstimate: options ? estimateFlux(options) : getImageProvider(item.provider).pricePerImage,
+    });
+    return items.flatMap((item) => {
+      if (item.provider !== "flux" || !flux) return [enrich(item)];
+      const adapted = enrich(item, flux);
+      if (!input.compareFluxBaseline || !flux.weights.length) return [adapted];
+      return [enrich(item, { ...flux, adapters: [], weights: [] }, true), adapted];
+    });
   }
 
   /** Conflitti bloccanti: non overridable, oppure overridable ma non accettati esplicitamente. */
@@ -55,15 +89,15 @@ export class StudioService {
   }
 
   previewPrompts(input: IdeaInput): { prompts: PromptPreview[]; conflicts: PromptConflict[]; jobCount: number } {
-    const plan = planGenerations(input);
+    const plan = this.plan(input);
     const seen = new Set<string>();
     const prompts: PromptPreview[] = [];
     for (const item of plan) {
-      const key = `${item.variant}|${item.index}|${item.provider}`;
+      const key = `${item.variant}|${item.index}|${item.provider}|${item.baseline}`;
       // Senza concept autonomi gli indici successivi hanno lo stesso prompt del primo: mostrarlo una volta basta.
       if (seen.has(key) || (item.index > 0 && !item.params.concept)) continue;
       seen.add(key);
-      prompts.push({ variant: item.variant, provider: item.provider, prompt: item.prompt, promptVersion: PROMPT_VERSION });
+      prompts.push({ variant: item.variant, provider: item.provider, prompt: item.prompt, promptVersion: PROMPT_VERSION, costEstimate: item.costEstimate });
     }
     const conflicts = input.mode === "auto" || !resolveVariants(input).includes("guided") ? [] : detectConflicts(input.direction);
     return { prompts, conflicts, jobCount: plan.length };
@@ -83,7 +117,7 @@ export class StudioService {
     if (blocking.length) {
       throw new AppError(409, "prompt_conflict", "Le indicazioni contengono conflitti da risolvere prima dell'invio.", blocking);
     }
-    const plan = planGenerations(input);
+    const plan = this.plan(input);
     if (plan.length === 0) throw badRequest("Nessuna generazione da avviare.");
 
     const ideaId = newId("idea");
@@ -92,7 +126,9 @@ export class StudioService {
     const count = this.db.get<{ n: number }>("SELECT COUNT(*) n FROM ideas WHERE sprite_id = ?", spriteId)!.n;
     const title = input.title?.trim() || (input.mode === "auto" ? `Idea automatica ${count + 1}` : `Idea ${count + 1}`);
 
-    this.db.transaction(() => {
+    const concurrent = this.db.transaction(() => {
+      const current = this.db.get<IdeaRow>("SELECT * FROM ideas WHERE request_key = ?", requestKey);
+      if (current) return current;
       this.db.run(
         `INSERT INTO ideas (id, head_id, body_id, sprite_id, title, mode, direction, variants, providers, quantity, concepts, request_key, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -108,11 +144,12 @@ export class StudioService {
           provider: item.provider,
           prompt: item.prompt,
           refs: [{ type: "sprite", spriteId: sprite.id }],
-          params: item.params,
-          idempotencyKey: hash(ideaId, "generate", item.variant, item.provider, item.index),
+          params: { ...item.params, acceptedConflicts: input.acceptedConflicts ?? [] },
+          idempotencyKey: hash(ideaId, "generate", item.variant, item.provider, item.index, item.baseline),
         });
       }
     });
+    if (concurrent) return { idea: toIdea(concurrent), jobs: this.jobsForIdea(concurrent.id), duplicate: true };
     return { idea: toIdea(this.repo.idea(ideaId)), jobs: this.jobsForIdea(ideaId), duplicate: false };
   }
 
@@ -120,15 +157,19 @@ export class StudioService {
     const existing = this.db.get<JobRow>("SELECT * FROM jobs WHERE idempotency_key = ?", input.idempotencyKey);
     if (existing) return existing;
     const provider = getImageProvider(input.provider);
+    if (!providerConfigured(input.provider) && !provider.mock) throw badRequest(`Configura la chiave API di ${provider.label}.`);
+    const flux = input.provider === "flux" ? input.params.flux as ResolvedFlux | undefined : undefined;
+    const model = flux ? fluxEndpoint(flux) : provider.model;
+    const costEstimate = flux ? estimateFlux(flux) : provider.pricePerImage;
     const id = newId("job");
     const ts = now();
     this.db.run(
       `INSERT INTO jobs (id, idea_id, kind, variant, provider, model, prompt, prompt_version, refs, params,
          parent_illustration_id, status, attempts, max_attempts, idempotency_key, cost_estimate, run_after, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?, ?, ?, ?)`,
-      id, input.ideaId, input.kind, input.variant, input.provider, provider.model, input.prompt, PROMPT_VERSION,
+      id, input.ideaId, input.kind, input.variant, input.provider, model, input.prompt, PROMPT_VERSION,
       json.stringify(input.refs), json.stringify(input.params), input.parentIllustrationId ?? null,
-      config.queue.maxAttempts, input.idempotencyKey, provider.pricePerImage, ts, ts, ts,
+      config.queue.maxAttempts, input.idempotencyKey, costEstimate, ts, ts, ts,
     );
     return this.repo.job(id);
   }
@@ -138,7 +179,7 @@ export class StudioService {
   }
 
   /** Prompt D: modifica usando la versione esistente (image 1) e lo sprite originale (image 2). */
-  editIllustration(illustrationId: string, instructions: string, requestKey: string, provider?: ProviderId) {
+  editIllustration(illustrationId: string, instructions: string, requestKey: string, provider?: ProviderId, pixaiOptions?: PixAIOptions) {
     const parent = this.repo.illustration(illustrationId);
     const parentJob = this.repo.job(parent.job_id);
     const idea = this.repo.idea(parent.idea_id);
@@ -152,14 +193,26 @@ export class StudioService {
     if (!getImageProvider(target).capabilities.editing) throw badRequest("Il provider selezionato non supporta la modifica.");
     const refs: JobRef[] = [{ type: "illustration", illustrationId: parent.id }];
     if (getImageProvider(target).capabilities.multipleReferences) refs.push({ type: "sprite", spriteId: idea.sprite_id });
+    const previous = this.generationContext(parentJob);
+    const fluxInput = target === "flux" ? this.loras.forGeneration(parentJob.provider === "flux" ? previous.flux : undefined, 1) : undefined;
+    const flux = fluxInput ? {
+      ...fluxInput, weights: fluxInput.weights.filter(({ kind }) => kind === "style"),
+      adapters: fluxInput.adapters.filter(({ id }) => fluxInput.weights.some((weight) => weight.id === id && weight.kind === "style")),
+    } : undefined;
     const job = this.enqueue({
       ideaId: idea.id,
       kind: "edit",
       variant: parentJob.variant,
       provider: target,
-      prompt,
+      prompt: flux ? withFluxAdapters(prompt, flux.weights, true) : prompt,
       refs,
-      params: { editInstructions: instructions.trim(), basedOn: parent.id },
+      params: {
+        editInstructions: instructions.trim(), basedOn: parent.id, flux,
+        pixai: target === "pixai" ? pixaiOptions ?? previous.pixai : undefined,
+        generation: {
+          ...previous, flux: target === "flux" ? previous.flux : undefined, pixai: target === "pixai" ? previous.pixai : undefined,
+        },
+      },
       parentIllustrationId: parent.id,
       idempotencyKey: hash("edit", parent.id, requestKey),
     });
@@ -172,16 +225,17 @@ export class StudioService {
    */
   regenerateIllustration(
     illustrationId: string,
-    options: { direction?: ArtDirection; provider?: ProviderId },
+    options: { direction?: ArtDirection; provider?: ProviderId; acceptedConflicts?: string[]; flux?: FluxOptions; pixai?: PixAIOptions },
     requestKey: string,
   ) {
     const parent = this.repo.illustration(illustrationId);
     const parentJob = this.repo.job(parent.job_id);
     const idea = this.repo.idea(parent.idea_id);
-    const previous = json.parse<{ direction?: ArtDirection; concept?: ArtConcept | null; lockedFeatures?: string[] }>(parentJob.params, {});
+    const previous = this.generationContext(parentJob);
     const direction = parentJob.variant === "guided" ? cleanDirection(options.direction ?? previous.direction) : {};
     if (parentJob.variant === "guided") {
-      const blocking = detectConflicts(direction).filter((c) => !c.overridable);
+      const accepted = new Set(options.acceptedConflicts ?? (options.direction ? [] : previous.acceptedConflicts ?? []));
+      const blocking = detectConflicts(direction).filter((c) => !c.overridable || !accepted.has(c.id));
       if (blocking.length) throw new AppError(409, "prompt_conflict", "Le indicazioni contengono conflitti da risolvere.", blocking);
     }
     const prompt = buildGenerationPrompt({
@@ -190,18 +244,31 @@ export class StudioService {
       lockedFeatures: previous.lockedFeatures,
       autonomousConcept: parentJob.variant === "creative" ? previous.concept ?? undefined : undefined,
     });
+    const target = options.provider ?? parentJob.provider;
+    const flux = target === "flux" ? this.loras.forGeneration(options.flux ?? previous.flux, 1) : undefined;
     const job = this.enqueue({
       ideaId: idea.id,
       kind: "regenerate",
       variant: parentJob.variant,
-      provider: options.provider ?? parentJob.provider,
-      prompt,
+      provider: target,
+      prompt: flux ? withFluxAdapters(prompt, flux.weights) : prompt,
       refs: [{ type: "sprite", spriteId: idea.sprite_id }],
-      params: { direction, concept: previous.concept ?? null, lockedFeatures: previous.lockedFeatures ?? [], regeneratedFrom: parent.id },
+      params: {
+        direction, concept: previous.concept ?? null, lockedFeatures: previous.lockedFeatures ?? [], regeneratedFrom: parent.id,
+        acceptedConflicts: options.acceptedConflicts ?? previous.acceptedConflicts ?? [], flux,
+        pixai: target === "pixai" ? options.pixai ?? previous.pixai : undefined,
+      },
       parentIllustrationId: parent.id,
       idempotencyKey: hash("regenerate", parent.id, requestKey),
     });
     return toJob(job);
+  }
+
+  private generationContext(job: JobRow): GenerationContext {
+    const params = json.parse<GenerationContext & { generation?: GenerationContext }>(job.params, {});
+    if (job.kind !== "edit") return params;
+    if (params.generation) return params.generation;
+    return job.parent_illustration_id ? this.generationContext(this.repo.job(this.repo.illustration(job.parent_illustration_id).job_id)) : {};
   }
 
   cancelJob(id: string) {

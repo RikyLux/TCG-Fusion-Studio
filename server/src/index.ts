@@ -6,6 +6,7 @@ import { config } from "./config.js";
 import { JobWorker } from "./jobs/worker.js";
 import { providerStatuses } from "./providers/registry.js";
 import { createApiRouter, errorHandler } from "./routes/api.js";
+import { getSettings } from "./settings.js";
 
 async function main() {
   const catalog = new CatalogService();
@@ -14,8 +15,8 @@ async function main() {
   const info = catalog.info();
   console.log(`[catalogo] ${info.sourceLabel}: ${info.pokemonCount} Pokémon, ${info.fusionSpriteCount} sprite di fusione`);
 
-  for (const p of providerStatuses()) {
-    console.log(`[provider] ${p.label}: ${p.mock ? "MOCK (nessuna API key)" : `configurato (${p.model})`}`);
+  for (const p of providerStatuses(getSettings().fluxEnabled)) {
+    console.log(`[provider] ${p.label}: ${p.enabled ? `configurato (${p.model})` : "disponibilità disattivata"}`);
   }
 
   const app = express();

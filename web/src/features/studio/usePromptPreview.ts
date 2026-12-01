@@ -6,6 +6,7 @@ interface PreviewState {
   prompts: PromptPreview[];
   conflicts: PromptConflict[];
   loading: boolean;
+  error?: string;
 }
 
 /** Anteprima del prompt finale calcolata dal backend (stessa logica usata per i job), con debounce. */
@@ -15,12 +16,17 @@ export function usePromptPreview(input: IdeaInput, delay = 350): PreviewState {
 
   useEffect(() => {
     let cancelled = false;
-    setState((s) => ({ ...s, loading: true }));
+    const request = JSON.parse(serialized) as IdeaInput;
+    if (Array.isArray(request.providers) && !request.providers.length) {
+      setState({ prompts: [], conflicts: [], loading: false });
+      return;
+    }
+    setState((s) => ({ ...s, loading: true, error: undefined }));
     const timer = setTimeout(() => {
       api
-        .previewPrompts(JSON.parse(serialized) as IdeaInput)
+        .previewPrompts(request)
         .then((result) => !cancelled && setState({ prompts: result.prompts, conflicts: result.conflicts, loading: false }))
-        .catch(() => !cancelled && setState((s) => ({ ...s, loading: false })));
+        .catch((error: Error) => !cancelled && setState({ prompts: [], conflicts: [], loading: false, error: error.message }));
     }, delay);
     return () => {
       cancelled = true;

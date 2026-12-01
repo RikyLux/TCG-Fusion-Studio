@@ -1,6 +1,7 @@
 import { getDb, json, now, type Database } from "../db/index.js";
 import type { Idea, Illustration, Job, JobKind, JobStatus, ProviderId, QueueSummary, ReviewStatus, VariantKind } from "../domain.js";
 import { notFound } from "../lib/errors.js";
+import type { ResolvedFlux } from "../experiments/fluxConfig.js";
 
 export interface JobRow {
   id: string;
@@ -59,6 +60,20 @@ export interface IllustrationRow {
 
 export type JobRef = { type: "sprite"; spriteId: string } | { type: "illustration"; illustrationId: string };
 
+function publicFlux(row: JobRow): Job["flux"] {
+  if (row.provider !== "flux") return;
+  const { flux } = json.parse<{ flux?: ResolvedFlux }>(row.params, {});
+  if (!flux) return;
+  const { checkpoint, quality, adapters, weights } = flux;
+  return { checkpoint, quality, adapters, weights: weights.map(({ name, version, kind, scale }) => ({ name, version, kind, scale })) };
+}
+
+function publicDirection(row: JobRow): Job["direction"] {
+  if (row.variant !== "guided") return;
+  const { direction, generation } = json.parse<{ direction?: Job["direction"]; generation?: { direction?: Job["direction"] } }>(row.params, {});
+  return direction ?? generation?.direction;
+}
+
 export const toJob = (row: JobRow): Job => ({
   id: row.id,
   ideaId: row.idea_id,
@@ -74,6 +89,9 @@ export const toJob = (row: JobRow): Job => ({
   maxAttempts: row.max_attempts,
   error: row.error,
   costEstimate: row.cost_estimate,
+  direction: publicDirection(row),
+  flux: publicFlux(row),
+  pixai: row.provider === "pixai" ? json.parse<{ pixai?: Job["pixai"] }>(row.params, {}).pixai : undefined,
   parentIllustrationId: row.parent_illustration_id,
   createdAt: row.created_at,
   startedAt: row.started_at,

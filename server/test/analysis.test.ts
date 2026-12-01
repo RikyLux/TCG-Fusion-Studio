@@ -4,6 +4,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
 import { SpriteAnalysisService, validateAnalysis } from "../src/analysis/spriteAnalysis.js";
+import { readAnalytics } from "../src/analytics/analytics.js";
 import { Database } from "../src/db/index.js";
 import { MockAnalysisProvider } from "../src/providers/mock.js";
 import type { AnalysisProvider } from "../src/providers/types.js";
@@ -99,5 +100,24 @@ describe("PFI-008 · analisi dello sprite", () => {
     expect(provider.calls).toBe(1);
     await service.analyze(sprite(), 2, { refresh: true });
     expect(provider.calls).toBe(2);
+  });
+
+  it("somma lo storico, il retry e il refresh senza contare la cache due volte", async () => {
+    const db = new Database(":memory:");
+    const valid = await validResponse(1);
+    const model = "test-real-analysis";
+    const service = new SpriteAnalysisService(db, () => ({
+      model, mock: false, analyze: async () => ({ text: valid, costEstimate: 0.02 }),
+    }));
+    await service.analyze(sprite(), 1);
+    db.run("DELETE FROM api_usage");
+    db.run("UPDATE sprite_analysis_details SET metadata = ?",
+      JSON.stringify({ actualCost: 0.03, costEstimate: 0.01 }));
+    db.run("UPDATE sprite_analyses SET attempts = 2");
+    expect((await service.analyze(sprite(), 1)).cached).toBe(true);
+    await service.analyze(sprite(), 1, { refresh: true });
+    expect(readAnalytics(db).usage).toEqual([
+      { provider: "google", operation: "analysis", calls: 3, actualUsd: 0.03, estimatedUsd: 0.02, credits: null, unknown: 1 },
+    ]);
   });
 });

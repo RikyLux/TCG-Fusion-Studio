@@ -4,8 +4,8 @@ import { config } from "../config.js";
 import { getDb, json, type Database } from "../db/index.js";
 import type { CatalogInfo, Fusion, FusionAvailability, FusionPartners, FusionSide, FusionSprite, Pokemon } from "../domain.js";
 import { AppError, notFound } from "../lib/errors.js";
-import { DemoDataSource } from "./demoSource.js";
 import { FUSIONDEX_INDEX, FusionDexDataSource } from "./fusionDex.js";
+import { pokemonGeneration } from "./pokemonGeneration.js";
 import { LocalDataSource } from "./localSource.js";
 import type { DataSource, DatasetSnapshot, SourceFusion, SourceFusionSprite } from "./types.js";
 
@@ -33,7 +33,10 @@ export function createDataSource(): DataSource {
   if (existsSync(path.join(config.dataset.fusionDexPath, FUSIONDEX_INDEX))) {
     return new FusionDexDataSource(config.dataset.fusionDexPath);
   }
-  return new DemoDataSource(path.join(config.spritesDir, "demo"));
+  return {
+    id: "none", label: "Nessun catalogo Pokémon", isDemo: false,
+    load: async () => ({ source: "none", pokemon: [], fusionSprites: [], warnings: ["Scarica il catalogo FusionDex o imposta IF_DATASET_PATH."] }),
+  };
 }
 
 export const spriteId = (headId: number, bodyId: number, variant = "") => `${headId}.${bodyId}${variant}`;
@@ -54,6 +57,7 @@ export class CatalogService {
     const current = this.db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'catalog.source'");
     const signature = json.stringify({ id: source.id, label: source.label });
     const empty = !this.db.get("SELECT 1 FROM pokemon LIMIT 1");
+    if (!force && source.id === "none" && !empty && this.activeSource() !== "demo") return [];
     if (!force && !empty && current?.value === signature) return [];
 
     const snapshot = await source.load();
@@ -156,7 +160,7 @@ export class CatalogService {
   }
 
   async listPokemonForSearch() {
-    const pokemon = this.listPokemon();
+    const pokemon = this.listPokemon().map((entry) => ({ ...entry, generation: pokemonGeneration(entry.name) }));
     const source = this.fusionDexSource();
     if (!source) return pokemon;
     const details = new Map((await source.pokemonListings()).map((entry) => [Number(entry.id), entry]));
@@ -234,6 +238,16 @@ export class CatalogService {
     return this.getFusion(headId, bodyId);
   }
 
+  async resolveSpriteFusion(id: string) {
+    const pair = /^fusiondex:(\d+)\.(\d+)(?:[a-z]*|-auto)$/i.exec(id);
+    const source = this.fusionDexSource();
+    if (pair && source && !this.db.get("SELECT 1 FROM fusion_sprites WHERE id = ?", id)) {
+      await this.cacheFusionDexPair(source, Number(pair[1]), Number(pair[2]));
+    }
+    const sprite = this.getSprite(id);
+    return this.getFusion(sprite.headId, sprite.bodyId, sprite.source);
+  }
+
   private async cacheFusionDexPair(source: FusionDexDataSource, headId: number, bodyId: number) {
     if (headId === bodyId || this.db.get(
       `SELECT 1 FROM fusion_sprites WHERE head_id = ? AND body_id = ? AND source = ?`, headId, bodyId, source.id,
@@ -258,20 +272,21 @@ export class CatalogService {
     return { ...toSprite(row), file: row.file };
   }
 
-  /**
-   * Sceglie una coppia casuale che abbia almeno uno sprite, rispettando i lati bloccati.
-   * Il lato bloccato non viene mai modificato.
-   */
-  random(lock: Locks, exclude?: Pair, customOnly = false) {
+  private cachedPairs(lock: Locks, customOnly: boolean) {
     const where = ["source = ?"];
     const params: (number | string)[] = [this.activeSource()];
     if (lock.headId !== undefined) { where.push("head_id = ?"); params.push(lock.headId); }
     if (lock.bodyId !== undefined) { where.push("body_id = ?"); params.push(lock.bodyId); }
     if (customOnly) { where.push("variant != ?"); params.push(AUTO_VARIANT); }
-    const pairs = this.db.all<Pair>(
+    return this.db.all<Pair>(
       `SELECT DISTINCT head_id AS headId, body_id AS bodyId FROM fusion_sprites WHERE ${where.join(" AND ")}`,
       ...params,
     );
+  }
+
+  /** Sceglie una coppia con almeno uno sprite, rispettando i lati bloccati. */
+  random(lock: Locks, exclude?: Pair, customOnly = false) {
+    const pairs = this.cachedPairs(lock, customOnly);
     const pick = pickRandom(pairs.filter((pair) => !samePair(pair, exclude))) ?? pickRandom(pairs);
     if (!pick) {
       const message = customOnly
@@ -292,6 +307,58 @@ export class CatalogService {
       }
     }
     return this.random(lock, exclude, customOnly);
+  }
+
+  async randomBatch(lock: Locks, exclude?: Pair, customOnly = false): Promise<Fusion[]> {
+    const limit = 10;
+    const seen = new Set(exclude ? [spriteId(exclude.headId, exclude.bodyId)] : []);
+    const results: Fusion[] = [];
+    const accept = ({ headId, bodyId }: Pair) => {
+      const id = spriteId(headId, bodyId);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    };
+
+    if (this.fusionDexSource()) {
+      const pokemon = this.listPokemon();
+      const pairs: Pair[] = [];
+      for (let attempt = 0; attempt < 60 && pairs.length < 24; attempt++) {
+        const headId = lock.headId ?? pickRandom(pokemon)?.id;
+        const bodyId = lock.bodyId ?? pickRandom(pokemon)?.id;
+        if (headId !== undefined && bodyId !== undefined && accept({ headId, bodyId })) pairs.push({ headId, bodyId });
+      }
+      for (let offset = 0; offset < pairs.length && results.length < limit;) {
+        const batch = pairs.slice(offset, offset + Math.min(4, limit - results.length));
+        offset += batch.length;
+        let unavailable = 0;
+        const fusions = await Promise.all(batch.map(async (pair) => {
+          try {
+            const fusion = await this.resolveFusion(pair.headId, pair.bodyId);
+            return !customOnly || fusion.sprites.some(({ variant }) => variant !== AUTO_VARIANT) ? fusion : undefined;
+          } catch (error) {
+            if (error instanceof AppError && error.code === "fusiondex_unavailable") {
+              unavailable++;
+              return undefined;
+            }
+            if (error instanceof AppError && error.code === "fusion_sprite_missing") return undefined;
+            throw error;
+          }
+        }));
+        results.push(...fusions.filter((fusion) => fusion !== undefined));
+        if (unavailable === batch.length) break;
+      }
+    }
+
+    if (results.length < limit) {
+      const drawn = new Set([...(exclude ? [spriteId(exclude.headId, exclude.bodyId)] : []), ...results.map(({ id }) => id)]);
+      const candidates = this.cachedPairs(lock, customOnly).filter(({ headId, bodyId }) => !drawn.has(spriteId(headId, bodyId)));
+      while (results.length < limit && candidates.length) {
+        const [pair] = candidates.splice(Math.floor(Math.random() * candidates.length), 1);
+        results.push(this.getFusion(pair!.headId, pair!.bodyId));
+      }
+    }
+    return results;
   }
 
   private async randomFusionDex(lock: Locks, exclude?: Pair) {

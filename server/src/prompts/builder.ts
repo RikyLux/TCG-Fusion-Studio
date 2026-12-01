@@ -32,7 +32,7 @@ export function sanitizeValue(value: unknown, max = MAX_FIELD_LENGTH): string | 
 export function cleanDirection(direction: ArtDirection | undefined): ArtDirection {
   const result: ArtDirection = {};
   for (const [key] of GUIDED_FIELDS) {
-    const value = sanitizeValue(direction?.[key]);
+    const value = sanitizeValue(direction?.[key], key === "additionalDetails" ? 1000 : MAX_FIELD_LENGTH);
     if (value) result[key] = value;
   }
   return result;
@@ -99,6 +99,22 @@ export function buildEditPrompt(instructions: string): string {
   const text = sanitizeValue(instructions, MAX_EDIT_LENGTH);
   if (!text) throw new Error("Le istruzioni di modifica sono obbligatorie.");
   return fill(EDIT_TEMPLATE, { edit_instructions: text });
+}
+
+export function withFluxAdapters(prompt: string, adapters: readonly { kind: "sprite-to-art" | "style"; trigger: string }[], editing = false) {
+  const active = editing ? adapters.filter(({ kind }) => kind === "style") : adapters;
+  const triggers = active.map(({ trigger }) => sanitizeValue(trigger, 80)).filter(Boolean);
+  const spriteToArt = active.some(({ kind }) => kind === "sprite-to-art");
+  return [
+    prompt,
+    triggers.join(" "),
+    spriteToArt ? [
+      "Transform the attached pixel-art creature sprite into a finished full-art illustration, following the learned sprite-to-art transformation.",
+      "Preserve the creature's silhouette, anatomy, color placement, distinctive features and equipment. Avoid borrowing poses, designs or backgrounds from unrelated training examples.",
+      "Follow the art direction above. Render with intentional composition, coherent lighting and a readable subject with room for important features in a vertical 5:7 illustration.",
+      "Keep the composition free of card frames, text, logos and watermarks.",
+    ].join("\n") : "",
+  ].filter(Boolean).join("\n\n");
 }
 
 const CONFLICT_RULES: ReadonlyArray<{ id: string; pattern: RegExp; message: string; overridable: boolean }> = [

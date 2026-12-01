@@ -1,6 +1,6 @@
 # Project Brief
 
-**Stato:** specifica iniziale per Codex — da implementare.
+**Stato**. Il flusso principale è implementato e verificato con i provider reali. Il Laboratorio FLUX è disponibile come funzione sperimentale.
 
 ## 1. Visione del progetto
 
@@ -248,7 +248,7 @@ Non confrontare un prezzo per megapixel con un prezzo per immagine senza normali
 
 PFI-010.test: verificare selezione del provider, compatibilità modello/LoRA, salvataggio dei metadati e versione, esclusione delle LoRA dai job Google/OpenAI, isolamento degli errori, conferma costi, export dataset e split senza contaminazione. Mockare i provider e non avviare training a pagamento in CI.
 
-Stato: proposta da validare, non implementata. L'MVP resta utilizzabile anche senza training, LoRA o credenziali fal.ai.
+L'adapter FLUX, la libreria LoRA, i dataset congelati, i benchmark su split riservati e la conferma manuale del training sono implementati e coperti da test simulati. Il pilota reale richiede `FAL_KEY`, un dataset autorizzato e un preventivo confermato.
 
 siti utili:
 

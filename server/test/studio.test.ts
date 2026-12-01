@@ -147,8 +147,13 @@ describe("PFI-003/004 · idee e coda", () => {
     expect(regen.prompt).toContain("misty forest");
 
     await drain(worker);
-    const versions = studio.gallery()[0]!.ideas[0]!.illustrations.map((i) => i.version).sort();
+    const illustrations = studio.gallery()[0]!.ideas[0]!.illustrations;
+    const versions = illustrations.map((i) => i.version).sort();
     expect(versions).toEqual([1, 2, 3]);
+    const edited = illustrations.find((image) => image.jobId === edit.id)!;
+    const fromEdit = studio.regenerateIllustration(edited.id, {}, "regen-after-edit");
+    expect(fromEdit.prompt).toContain("misty forest");
+    expect(fromEdit.refs).toEqual(["sprite:1.2"]);
   });
 });
 

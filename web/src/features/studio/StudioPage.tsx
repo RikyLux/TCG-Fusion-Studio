@@ -2,36 +2,42 @@ import { ArrowLeft, Images, Palette, Plus, Send } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError, api } from "../../api/client";
-import { useFusion, useInvalidateQueue, useSettings } from "../../api/hooks";
+import { useAdapters, useInvalidateQueue, useSettings, useSpriteFusion } from "../../api/hooks";
 import type { ArtConcept, SpriteAnalysisResult } from "../../api/types";
 import { SpriteImage } from "../../components/SpriteImage";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Spinner } from "../../components/ui/Spinner";
 import { useToast } from "../../components/ui/Toast";
-import { formatArtists, formatSpriteId, formatSpriteVariant, pad3 } from "../../lib/format";
+import { formatArtists, formatSpriteId, formatSpriteVariant, pad3, selectedProviders } from "../../lib/format";
 import { AnalysisPanel } from "./AnalysisPanel";
 import { IdeaCard } from "./IdeaCard";
 import { createDraft, plannedJobCount, toIdeaInput, type IdeaDraft } from "./ideaDraft";
 
-const parseSpriteId = (id: string) => {
-  const match = /^(\d+)\.(\d+)(?:[a-z]*|-auto)$/i.exec(formatSpriteId(id));
-  return match ? { headId: Number(match[1]), bodyId: Number(match[2]) } : null;
-};
-
 export function StudioPage() {
   const { spriteId = "" } = useParams();
+  return <Studio key={spriteId} spriteId={spriteId} />;
+}
+
+function Studio({ spriteId }: { spriteId: string }) {
   const navigate = useNavigate();
   const toast = useToast();
   const invalidateQueue = useInvalidateQueue();
-  const pair = parseSpriteId(spriteId);
-  const fusionQuery = useFusion(pair?.headId, pair?.bodyId);
+  const fusionQuery = useSpriteFusion(spriteId);
   const { data: settingsData } = useSettings();
+  const availableProviders = settingsData?.providers.filter((provider) => provider.enabled).map(({ id }) => id) ?? [];
+  const { data: adapters = [] } = useAdapters(availableProviders.includes("flux"));
   const sprite = fusionQuery.data?.sprites.find((s) => s.id === spriteId);
   const fusion = fusionQuery.data;
+  const explorerHref = sprite ? `/?h=${sprite.headId}&b=${sprite.bodyId}&s=${encodeURIComponent(sprite.id)}` : "/";
 
   const defaults = useMemo(
-    () => ({ providers: settingsData?.settings.defaultProvider ?? "google", quantity: settingsData?.settings.defaultQuantity ?? 1 }),
+    () => {
+      const active = settingsData?.providers.filter((provider) => provider.enabled).map(({ id }) => id) ?? [];
+      const configured = selectedProviders(settingsData?.settings.defaultProvider ?? "google").filter((id) => active.includes(id));
+      return { providers: configured.length ? configured : active.slice(0, 1),
+        quantity: settingsData?.settings.defaultQuantity ?? 1, flux: settingsData?.settings.fluxDefaults };
+    },
     [settingsData],
   );
 
@@ -51,7 +57,7 @@ export function StudioPage() {
   useEffect(() => {
     if (!settingsData || appliedDefaults.current) return;
     appliedDefaults.current = true;
-    setDrafts((all) => all.map((d) => ({ ...d, providers: defaults.providers, quantity: defaults.quantity })));
+    setDrafts((all) => all.map((d) => ({ ...d, providers: defaults.providers, quantity: defaults.quantity, flux: defaults.flux })));
   }, [settingsData, defaults]);
 
   const concepts = analysis?.analysis.concepts ?? [];
@@ -122,13 +128,11 @@ export function StudioPage() {
         action: { label: "Apri galleria", onClick: () => navigate("/gallery") },
       });
     }
-    if (failures === 0 && pair) {
-      // Torna all'Explorer con una nuova proposta (i lati bloccati restano).
-      navigate("/", { state: { continueFrom: pair } });
+    if (failures === 0 && sprite) {
+      navigate(explorerHref, { replace: true });
     }
   };
 
-  if (!pair) return <EmptyState title="Riferimento non valido" action={<Link to="/">Torna all'Explorer</Link>} />;
   if (fusionQuery.isLoading)
     return (
       <div className="page page--center">
@@ -146,7 +150,7 @@ export function StudioPage() {
     <div className="page studio">
       <header className="page__header">
         <div>
-          <Link to={`/?h=${pair.headId}&b=${pair.bodyId}&s=${encodeURIComponent(sprite.id)}`} className="back-link">
+          <Link to={explorerHref} className="back-link">
             <ArrowLeft size={16} /> Explorer
           </Link>
           <span className="eyebrow">Configurazione illustrazioni</span>
@@ -212,6 +216,8 @@ export function StudioPage() {
               draft={draft}
               concepts={concepts}
               lockedFeatures={lockedFeatures}
+              providers={settingsData?.providers ?? []}
+              adapters={adapters}
               active={draft.key === activeKey}
               canRemove={drafts.length > 1}
               onActivate={() => setActiveKey(draft.key)}
@@ -231,7 +237,7 @@ export function StudioPage() {
         <div className="submit-bar__summary">
           <strong>{totalJobs}</strong> {totalJobs === 1 ? "immagine" : "immagini"} da {pendingDrafts.length}{" "}
           {pendingDrafts.length === 1 ? "idea" : "idee"}
-          {hasBlocking && <span className="submit-bar__warning">· conflitti da risolvere</span>}
+          {hasBlocking && <span className="submit-bar__warning">· verifica la configurazione delle idee</span>}
         </div>
         <div className="submit-bar__actions">
           <Link to="/gallery" className="btn btn--ghost btn--md">

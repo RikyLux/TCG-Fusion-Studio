@@ -2,14 +2,19 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { zipSync, strToU8 } from "fflate";
 import { z, ZodError } from "zod";
 import { SpriteAnalysisService } from "../analysis/spriteAnalysis.js";
+import { readAnalytics } from "../analytics/analytics.js";
+import { syncProviderBilling } from "../analytics/billing.js";
 import { CatalogService } from "../catalog/catalogService.js";
 import type { ExportPreview, IdeaInput, JobStatus, SettingsResponse } from "../domain.js";
 import { exportCardArt } from "../images/export.js";
+import { TrainingService } from "../experiments/training.js";
+import { LoraLibrary } from "../experiments/loraLibrary.js";
+import { checkpointSchema, fluxOptionsSchema, loraKindSchema } from "../experiments/fluxConfig.js";
 import { imageStorage } from "../images/storage.js";
 import { StudioService } from "../jobs/studioService.js";
 import { AppError } from "../lib/errors.js";
 import { providerStatuses } from "../providers/registry.js";
-import { getSettings, updateSettings } from "../settings.js";
+import { getSettings, providerChoiceSchema, updateSettings } from "../settings.js";
 import { buildCreditsText } from "./credits.js";
 import { analysisSchema, createIdeaSchema, editSchema, ideaInputSchema, regenerateSchema, reviewSchema } from "./schemas.js";
 
@@ -38,6 +43,8 @@ export function createApiRouter() {
   const catalog = new CatalogService();
   const studio = new StudioService();
   const analysis = new SpriteAnalysisService();
+  const training = new TrainingService();
+  const loras = new LoraLibrary();
 
   router.get("/health", handle(() => ({ ok: true })));
 
@@ -59,22 +66,22 @@ export function createApiRouter() {
   );
 
   // --- Fusion Explorer (PFI-002) -------------------------------------------
-  router.get(
-    "/fusions/random",
-    handle((req) => {
-      const excludeHead = optionalInt(req.query.excludeHead);
-      const excludeBody = optionalInt(req.query.excludeBody);
-      return catalog.randomAvailable(
-        { headId: optionalInt(req.query.headId), bodyId: optionalInt(req.query.bodyId) },
-        excludeHead !== undefined && excludeBody !== undefined ? { headId: excludeHead, bodyId: excludeBody } : undefined,
-        req.query.customOnly === "true",
-      );
-    }),
-  );
+  const randomOptions = (req: Request) => {
+    const excludeHead = optionalInt(req.query.excludeHead);
+    const excludeBody = optionalInt(req.query.excludeBody);
+    return [
+      { headId: optionalInt(req.query.headId), bodyId: optionalInt(req.query.bodyId) },
+      excludeHead !== undefined && excludeBody !== undefined ? { headId: excludeHead, bodyId: excludeBody } : undefined,
+      req.query.customOnly === "true",
+    ] as const;
+  };
+  router.get("/fusions/random", handle((req) => catalog.randomAvailable(...randomOptions(req))));
+  router.get("/fusions/random/batch", handle((req) => catalog.randomBatch(...randomOptions(req))));
   router.get(
     "/fusions/:headId/:bodyId",
     handle((req) => catalog.resolveFusion(intParam(req.params.headId, "headId"), intParam(req.params.bodyId, "bodyId"))),
   );
+  router.get("/sprites/:id/fusion", handle((req) => catalog.resolveSpriteFusion(param(req, "id"))));
 
   // --- Analisi e prompt (PFI-003 / PFI-008) --------------------------------
   router.post(
@@ -109,6 +116,9 @@ export function createApiRouter() {
 
   // --- Galleria e revisione (PFI-005) --------------------------------------
   router.get("/gallery", handle(() => studio.gallery()));
+  router.get("/analytics", handle(() => readAnalytics(studio.repo.db, catalog)));
+  router.post("/analytics/billing/:provider", handle((req) => syncProviderBilling(studio.repo.db,
+    z.enum(["google", "openai"]).parse(req.params.provider))));
   router.get(
     "/illustrations/:id/image",
     handle((req, res) => res.sendFile(imageStorage.resolve(studio.repo.illustration(param(req, "id")).file), { maxAge: "30d" })),
@@ -119,7 +129,7 @@ export function createApiRouter() {
     handle((req, res) => {
       const body = editSchema.parse(req.body);
       res.status(202);
-      return studio.editIllustration(param(req, "id"), body.instructions, body.requestKey, body.provider);
+      return studio.editIllustration(param(req, "id"), body.instructions, body.requestKey, body.provider, body.pixai);
     }),
   );
   router.post(
@@ -127,7 +137,7 @@ export function createApiRouter() {
     handle((req, res) => {
       const body = regenerateSchema.parse(req.body);
       res.status(202);
-      return studio.regenerateIllustration(param(req, "id"), { direction: body.direction, provider: body.provider }, body.requestKey);
+      return studio.regenerateIllustration(param(req, "id"), body, body.requestKey);
     }),
   );
 
@@ -162,25 +172,82 @@ export function createApiRouter() {
   router.get(
     "/illustrations/:id/export",
     handle(async (req, res) => {
-      const { illustration, result } = await renderExport(param(req, "id"));
+      const id = param(req, "id");
+      if (studio.repo.illustration(id).review_status !== "approved") {
+        throw new AppError(409, "review_required", "Approva l'illustrazione prima di scaricare l'export.");
+      }
+      const { illustration, result } = await renderExport(id);
       const job = studio.repo.job(illustration.job_id);
       const idea = studio.repo.idea(illustration.idea_id);
       const sprite = catalog.getSprite(idea.sprite_id);
       const fusion = catalog.getFusion(idea.head_id, idea.body_id, sprite.source);
-      const baseName = `${fusion.name.replace(/[^\w-]+/g, "_")}_${sprite.id}_v${illustration.version}_${illustration.id.slice(-6)}`;
+      const baseName = `${fusion.name.replace(/[^\w-]+/g, "_")}_${sprite.id.replace(/^fusiondex:/, "")}_v${illustration.version}_${illustration.id.slice(-6)}`;
       const credits = buildCreditsText({ fusion, sprite, idea, job, illustration, exportInfo: result });
       const zip = zipSync({
         [`${baseName}.png`]: [new Uint8Array(result.data), { level: 0 }],
         [`${baseName}_crediti.txt`]: strToU8(credits),
       });
+      studio.repo.db.run("INSERT INTO card_exports (illustration_id) VALUES (?)", id);
       res.setHeader("Content-Disposition", `attachment; filename="${baseName}.zip"`);
       res.type("application/zip").send(Buffer.from(zip));
     }),
   );
 
   // --- Impostazioni --------------------------------------------------------
-  router.get("/settings", handle((): SettingsResponse => ({ settings: getSettings(), providers: providerStatuses(), catalog: catalog.info() })));
+  router.get("/settings", handle((): SettingsResponse => {
+    const settings = getSettings();
+    return { settings, providers: providerStatuses(settings.fluxEnabled), catalog: catalog.info() };
+  }));
   router.put("/settings", handle((req) => updateSettings(req.body)));
+
+  const adapterFields = z.object({
+    name: z.string().trim().min(1).max(80),
+    version: z.string().trim().min(1).max(40),
+    kind: loraKindSchema,
+    trigger: z.string().trim().max(80),
+  });
+  router.get("/experiments", handle(() => training.state()));
+  router.get("/experiments/adapters", handle(() => loras.list()));
+  router.post("/experiments/adapters", handle((req) => loras.register(
+    adapterFields.extend({ checkpoint: checkpointSchema, url: z.string().url() }).parse(req.body),
+  )));
+  router.put("/experiments/adapters/:id/validation", handle((req) => {
+    const score = z.number().int().min(1).max(5);
+    return loras.validate(param(req, "id"), z.object({
+      fidelity: score, style: score, variety: score,
+      reviewSeconds: z.number().int().min(0).max(86_400), approvedCostUsd: z.number().min(0).max(1000),
+      notes: z.string().trim().max(1500),
+    }).parse(req.body));
+  }));
+  router.put("/experiments/samples/:id", handle((req) => {
+    const { permission, instruction } = z.object({
+      permission: z.string().trim().min(1).max(500), instruction: z.string().trim().max(1000).optional(),
+    }).parse(req.body);
+    training.include(param(req, "id"), permission, instruction);
+    return { ok: true };
+  }));
+  router.delete("/experiments/samples/:id", handle((req) => {
+    training.exclude(param(req, "id"));
+    return { ok: true };
+  }));
+  router.post("/experiments/datasets", handle((req) => training.freeze(z.object({ name: z.string().trim().min(1).max(100) }).parse(req.body).name)));
+  router.get("/experiments/datasets/:id/manifest", handle((req) => training.manifest(param(req, "id"))));
+  router.get("/experiments/datasets/:id/benchmark", handle((req) => training.benchmarkSamples(param(req, "id"))));
+  router.post("/experiments/datasets/:id/benchmark", handle((req) => training.benchmark(param(req, "id"), z.object({
+    illustrationId: z.string().min(1).max(64), providers: providerChoiceSchema, flux: fluxOptionsSchema.optional(),
+    requestKey: z.string().min(8).max(100),
+  }).parse(req.body))));
+  router.get("/experiments/datasets/:id/archive/:split", handle((req, res) => {
+    const split = z.enum(["train", "validation", "test"]).parse(param(req, "split"));
+    const id = param(req, "id");
+    res.download(training.archivePath(id, split), `${id}-${split}.zip`);
+  }));
+  router.post("/experiments/quotes", handle((req) => training.quote(adapterFields.extend({
+    datasetId: z.string().min(1).max(64), steps: z.number().int().min(100).max(5000),
+  }).parse(req.body))));
+  router.post("/experiments/runs/:id/confirm", handle((req) => training.confirm(param(req, "id"),
+    z.object({ estimateUsd: z.number().positive() }).parse(req.body).estimateUsd)));
+  router.get("/experiments/runs/:id", handle((req) => training.refresh(param(req, "id"))));
 
   return router;
 }

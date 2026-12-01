@@ -1,5 +1,5 @@
-import type { ArtConcept, ArtDirection, IdeaInput, IdeaMode, ProviderChoice, VariantKind } from "../../api/types";
-import { newRequestKey } from "../../lib/format";
+import type { ArtConcept, ArtDirection, FluxOptions, IdeaInput, IdeaMode, PixAIOptions, ProviderChoice, VariantKind } from "../../api/types";
+import { newRequestKey, selectedProviders } from "../../lib/format";
 
 /** Stato locale di un'idea nel configuratore, prima dell'invio. */
 export interface IdeaDraft {
@@ -9,6 +9,9 @@ export interface IdeaDraft {
   direction: ArtDirection;
   variants: VariantKind[];
   providers: ProviderChoice;
+  flux?: FluxOptions;
+  compareFluxBaseline?: boolean;
+  pixai?: PixAIOptions;
   quantity: number;
   /** Indici dei concept dell'analisi usati come concept autonomi in modalità auto. */
   autoConceptIndexes: number[];
@@ -19,7 +22,7 @@ export interface IdeaDraft {
   error?: string;
 }
 
-export function createDraft(defaults: { providers: ProviderChoice; quantity: number }, patch: Partial<IdeaDraft> = {}): IdeaDraft {
+export function createDraft(defaults: { providers: ProviderChoice; quantity: number; flux?: FluxOptions }, patch: Partial<IdeaDraft> = {}): IdeaDraft {
   return {
     key: crypto.randomUUID(),
     title: "",
@@ -27,6 +30,7 @@ export function createDraft(defaults: { providers: ProviderChoice; quantity: num
     direction: {},
     variants: ["creative", "guided"],
     providers: defaults.providers,
+    flux: defaults.flux,
     quantity: defaults.quantity,
     autoConceptIndexes: [],
     acceptedConflicts: [],
@@ -45,8 +49,9 @@ export function effectiveVariants(draft: IdeaDraft): VariantKind[] {
 }
 
 export function plannedJobCount(draft: IdeaDraft) {
-  const providers = draft.providers === "both" ? 2 : 1;
-  return effectiveVariants(draft).length * providers * draft.quantity;
+  const providers = selectedProviders(draft.providers);
+  const baseline = providers.includes("flux") && draft.compareFluxBaseline && draft.flux?.adapters.length ? 1 : 0;
+  return effectiveVariants(draft).length * (providers.length + baseline) * draft.quantity;
 }
 
 export function toIdeaInput(draft: IdeaDraft, context: { concepts: ArtConcept[]; lockedFeatures: string[] }): IdeaInput {
@@ -58,6 +63,9 @@ export function toIdeaInput(draft: IdeaDraft, context: { concepts: ArtConcept[];
     direction: draft.mode === "custom" ? draft.direction : {},
     variants: draft.variants,
     providers: draft.providers,
+    flux: selectedProviders(draft.providers).includes("flux") ? draft.flux : undefined,
+    compareFluxBaseline: draft.compareFluxBaseline,
+    pixai: selectedProviders(draft.providers).includes("pixai") ? draft.pixai : undefined,
     quantity: draft.quantity,
     autonomousConcepts: autonomousConcepts.length ? autonomousConcepts : undefined,
     lockedFeatures: context.lockedFeatures.length ? context.lockedFeatures : undefined,

@@ -1,14 +1,16 @@
 import clsx from "clsx";
 import { useMemo, useState } from "react";
-import type { FusionSprite, GalleryIdea, Illustration, Job } from "../../api/types";
+import type { Fusion, FusionSprite, GalleryIdea, Illustration, Job } from "../../api/types";
 import { SpriteImage } from "../../components/SpriteImage";
 import { Badge } from "../../components/ui/Badge";
 import { Modal } from "../../components/ui/Modal";
-import { formatCost, formatSpriteId, providerLabel, reviewLabel, variantLabel } from "../../lib/format";
+import { formatCost, formatPixAICredits, formatSpriteId, providerLabel, reviewLabel, variantLabel } from "../../lib/format";
+import { GalleryFusionHeader } from "./GalleryFusionHeader";
 
 interface CompareDialogProps {
   illustration: Illustration;
   idea: GalleryIdea;
+  fusion: Fusion;
   sprite: FusionSprite;
   onClose: () => void;
 }
@@ -16,7 +18,7 @@ interface CompareDialogProps {
 type Target = { kind: "sprite" } | { kind: "illustration"; id: string };
 
 /** Immagine a risoluzione piena affiancata allo sprite o a un'altra variante della stessa idea. */
-export function CompareDialog({ illustration, idea, sprite, onClose }: CompareDialogProps) {
+export function CompareDialog({ illustration, idea, fusion, sprite, onClose }: CompareDialogProps) {
   const [target, setTarget] = useState<Target>({ kind: "sprite" });
   const jobsById = useMemo(() => new Map(idea.jobs.map((j) => [j.id, j])), [idea.jobs]);
   const job = jobsById.get(illustration.jobId) as Job;
@@ -31,6 +33,7 @@ export function CompareDialog({ illustration, idea, sprite, onClose }: CompareDi
 
   return (
     <Modal open size="full" onClose={onClose} title={`${idea.title} — ${describe(illustration)}`}>
+      <GalleryFusionHeader fusion={fusion} sprite={sprite} />
       <div className="compare">
         <div className="compare__panes">
           <figure className="compare__pane">
@@ -90,9 +93,20 @@ export function CompareDialog({ illustration, idea, sprite, onClose }: CompareDi
                   <dd>{ill.width && ill.height ? `${ill.width} × ${ill.height}` : "n/d"}</dd>
                 </div>
                 <div>
-                  <dt>Costo stimato</dt>
-                  <dd>{formatCost(j.costEstimate)}</dd>
+                  <dt>{j.provider === "pixai" ? "Crediti usati" : typeof ill.metadata.actualCost === "number" ? "Costo effettivo" : "Costo stimato"}</dt>
+                  <dd>{j.provider === "pixai" && typeof ill.metadata.creditsUsed === "number" ? formatPixAICredits(ill.metadata.creditsUsed)
+                    : formatCost(typeof ill.metadata.actualCost === "number" ? ill.metadata.actualCost : j.costEstimate)}</dd>
                 </div>
+                {!!j.pixai?.loras.length && <div>
+                  <dt>LoRA PixAI</dt>
+                  <dd>{j.pixai.loras.map(({ versionId, weight }) => `${versionId} · ×${weight}`).join(" + ")}</dd>
+                </div>}
+                {j.flux && <div>
+                  <dt>LoRA</dt>
+                  <dd>{j.flux.weights.length
+                    ? j.flux.weights.map((adapter) => `${adapter.name} ${adapter.version} · ×${adapter.scale}`).join(" + ")
+                    : "Senza LoRA"}</dd>
+                </div>}
                 <div>
                   <dt>Riferimenti</dt>
                   <dd className="mono small">{j.refs.join(", ")}</dd>

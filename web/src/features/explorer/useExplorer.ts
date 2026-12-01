@@ -3,11 +3,10 @@ import { useLocation, useSearchParams } from "react-router-dom";
 import { api } from "../../api/client";
 import { useFusion } from "../../api/hooks";
 import type { Fusion, FusionSide, FusionSprite } from "../../api/types";
+import { readExplorerPreferences, saveExplorerPreferences } from "./explorerStore";
 
 export type Side = FusionSide;
-type Locks = Record<Side, boolean>;
 
-const LOCKS_KEY = "tfs.explorer.locks";
 const CUSTOM_ONLY_KEY = "tfs.explorer.customOnly";
 
 function readCustomOnly() {
@@ -18,21 +17,13 @@ function readCustomOnly() {
   }
 }
 
-function readLocks(): Locks {
-  try {
-    const stored = JSON.parse(localStorage.getItem(LOCKS_KEY) ?? "null") as Locks | null;
-    if (stored && typeof stored.head === "boolean" && typeof stored.body === "boolean") return stored;
-  } catch {
-    /* storage non disponibile */
-  }
-  return { head: false, body: false };
-}
-
-const toInt = (value: string | null) => (value !== null && /^\d+$/.test(value) ? Number(value) : undefined);
+const toInt = (value: string | null) => {
+  const id = Number(value);
+  return value && /^\d+$/.test(value) && Number.isSafeInteger(id) && id > 0 ? id : undefined;
+};
 
 /**
- * Stato dell'Explorer. La coppia corrente vive nell'URL (?h=&b=&s=) così sopravvive
- * al refresh ed è condivisibile; i lucchetti sono preferenze locali.
+ * L'URL rende condivisibile la selezione. Lo storage recupera l'ultima scelta entrando dalla home.
  */
 export function useExplorer() {
   const [params, setParams] = useSearchParams();
@@ -40,11 +31,17 @@ export function useExplorer() {
   const headId = toInt(params.get("h"));
   const bodyId = toInt(params.get("b"));
   const selectedSpriteId = params.get("s");
-  const [locks, setLocks] = useState<Locks>(readLocks);
+  const [locks, setLocks] = useState(() => readExplorerPreferences().locks);
   const [customOnly, setCustomOnly] = useState(readCustomOnly);
   const [randomizing, setRandomizing] = useState(false);
   const [randomError, setRandomError] = useState<string | null>(null);
   const pendingRandom = useRef(false);
+  const mounted = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const fusionQuery = useFusion(headId, bodyId);
   // keepPreviousData mostra la fusione precedente durante il caricamento: la usiamo solo se corrisponde alla coppia.
@@ -57,12 +54,11 @@ export function useExplorer() {
   );
 
   useEffect(() => {
-    try {
-      localStorage.setItem(LOCKS_KEY, JSON.stringify(locks));
-    } catch {
-      /* ignora */
-    }
-  }, [locks]);
+    const selection = headId === undefined || bodyId === undefined
+      ? readExplorerPreferences().selection
+      : { headId, bodyId, spriteId: selectedSpriteId };
+    saveExplorerPreferences({ locks, selection });
+  }, [headId, bodyId, selectedSpriteId, locks]);
 
   useEffect(() => {
     try {
@@ -73,9 +69,9 @@ export function useExplorer() {
   }, [customOnly]);
 
   const setPair = useCallback(
-    (head: number, body: number) => {
+    (head: number, body: number, spriteId?: string | null, replace = false) => {
       setRandomError(null);
-      setParams({ h: String(head), b: String(body) }, { replace: false });
+      setParams({ h: String(head), b: String(body), ...(spriteId ? { s: spriteId } : {}) }, { replace });
     },
     [setParams],
   );
@@ -93,12 +89,12 @@ export function useExplorer() {
           customOnly,
           exclude: headId !== undefined && bodyId !== undefined ? { headId, bodyId } : undefined,
         });
-        setPair(pair.headId, pair.bodyId);
+        if (mounted.current) setPair(pair.headId, pair.bodyId);
       } catch (error) {
-        setRandomError((error as Error).message);
+        if (mounted.current) setRandomError((error as Error).message);
       } finally {
         pendingRandom.current = false;
-        setRandomizing(false);
+        if (mounted.current) setRandomizing(false);
       }
     },
     [headId, bodyId, customOnly, setPair],
@@ -149,15 +145,14 @@ export function useExplorer() {
     [params, setParams],
   );
 
-  // Senza coppia nell'URL l'app propone due Pokémon. Tornando dallo studio
-  // (state.continueFrom) i lati bloccati mantengono il Pokémon appena usato.
   useEffect(() => {
     if (headId !== undefined && bodyId !== undefined) return;
-    const from = (location.state as { continueFrom?: { headId: number; bodyId: number } } | null)?.continueFrom;
-    void randomize({
-      head: from && locks.head ? from.headId : undefined,
-      body: from && locks.body ? from.bodyId : undefined,
-    });
+    const saved = readExplorerPreferences().selection;
+    if (saved) {
+      setPair(headId ?? saved.headId, bodyId ?? saved.bodyId, headId === undefined && bodyId === undefined ? saved.spriteId : null, true);
+      return;
+    }
+    void randomize({ head: headId, body: bodyId });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.key]);
 
@@ -175,6 +170,7 @@ export function useExplorer() {
     randomizing,
     randomizeUnlocked,
     randomizeSide,
+    setPair,
     choose,
     swap,
     toggleLock,
