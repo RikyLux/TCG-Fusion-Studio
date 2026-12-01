@@ -1,5 +1,5 @@
 import { Compass, FlaskConical, Images, Settings2 } from "lucide-react";
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useMatch } from "react-router-dom";
 import { useSettings } from "./api/hooks";
 import { QueueIndicator } from "./components/QueueIndicator";
 
@@ -10,11 +10,12 @@ const NAV = [
 ];
 
 export function AppLayout() {
+  const isExplorer = !!useMatch("/");
   const { data } = useSettings();
   const mockProviders = data?.providers.filter((p) => p.mock).map((p) => p.label) ?? [];
 
   return (
-    <div className="app">
+    <div className={isExplorer ? "app app--explorer" : "app"}>
       <header className="topbar">
         <NavLink to="/" className="brand" aria-label="TCG Fusion Studio — home">
           <img src="/favicon.svg" alt="" width={28} height={28} />
@@ -36,8 +37,12 @@ export function AppLayout() {
       {mockProviders.length > 0 && (
         <div className="mock-banner" role="note">
           <FlaskConical size={14} />
-          Modalità prototipo: {mockProviders.join(" e ")} {mockProviders.length > 1 ? "usano" : "usa"} un provider simulato (immagini segnaposto, nessun
-          costo). Aggiungi le API key nel file <code>.env</code> per le generazioni reali.
+          <span>
+            {isExplorer
+              ? `Generazione simulata con ${mockProviders.join(" e ")}`
+              : <>Modalità prototipo: {mockProviders.join(" e ")} {mockProviders.length > 1 ? "usano" : "usa"} un provider simulato (immagini segnaposto, nessun
+                costo). Aggiungi le API key nel file <code>.env</code> per le generazioni reali.</>}
+          </span>
         </div>
       )}
 

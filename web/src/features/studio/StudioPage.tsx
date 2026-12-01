@@ -9,13 +9,13 @@ import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Spinner } from "../../components/ui/Spinner";
 import { useToast } from "../../components/ui/Toast";
-import { formatArtists, pad3 } from "../../lib/format";
+import { formatArtists, formatSpriteId, formatSpriteVariant, pad3 } from "../../lib/format";
 import { AnalysisPanel } from "./AnalysisPanel";
 import { IdeaCard } from "./IdeaCard";
 import { createDraft, plannedJobCount, toIdeaInput, type IdeaDraft } from "./ideaDraft";
 
 const parseSpriteId = (id: string) => {
-  const match = /^(\d+)\.(\d+)([a-z]*)$/i.exec(id);
+  const match = /^(\d+)\.(\d+)(?:[a-z]*|-auto)$/i.exec(formatSpriteId(id));
   return match ? { headId: Number(match[1]), bodyId: Number(match[2]) } : null;
 };
 
@@ -138,7 +138,7 @@ export function StudioPage() {
   if (!fusion || !sprite)
     return (
       <EmptyState title="Sprite non trovato" action={<Link to="/">Torna all'Explorer</Link>}>
-        {fusionQuery.error?.message ?? `Lo sprite ${spriteId} non esiste nella sorgente dati.`}
+        {fusionQuery.error?.message ?? `Lo sprite ${formatSpriteId(spriteId)} non esiste nella sorgente dati.`}
       </EmptyState>
     );
 
@@ -177,7 +177,7 @@ export function StudioPage() {
               <div>
                 <dt>Sprite</dt>
                 <dd className="mono">
-                  {sprite.id} {sprite.variant ? `(variante ${sprite.variant.toUpperCase()})` : "(principale)"}
+                  {formatSpriteId(sprite.id)} ({formatSpriteVariant(sprite, sprite.id === fusion.sprites[0]?.id)})
                 </dd>
               </div>
               <div>

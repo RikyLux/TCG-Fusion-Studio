@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
-import type { GalleryFusion, ReviewStatus, Settings } from "./types";
+import type { FusionSide, GalleryFusion, ReviewStatus, Settings } from "./types";
 
 export const queryKeys = {
   pokemon: ["pokemon"] as const,
@@ -12,6 +12,15 @@ export const queryKeys = {
 
 export function usePokemon() {
   return useQuery({ queryKey: queryKeys.pokemon, queryFn: api.pokemon, staleTime: Infinity });
+}
+
+export function useFusionPartners(side: FusionSide, fixedId: number | undefined, open: boolean) {
+  return useQuery({
+    queryKey: ["fusion-partners", side, fixedId],
+    queryFn: () => api.fusionPartners(side, fixedId!),
+    enabled: open && fixedId !== undefined,
+    staleTime: 5 * 60_000,
+  });
 }
 
 export function useFusion(headId: number | undefined, bodyId: number | undefined) {

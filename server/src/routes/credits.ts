@@ -16,6 +16,10 @@ interface CreditsInput {
 export function buildCreditsText({ fusion, sprite, idea, job, illustration, exportInfo }: CreditsInput): string {
   const metadata = json.parse<Record<string, unknown>>(illustration.metadata, {});
   const artists = sprite.artists?.length ? sprite.artists.join(", ") : "Non disponibili nella sorgente dati";
+  const originalId = sprite.id.replace(/^fusiondex:/, "");
+  const primary = sprite.source === "fusiondex" ? fusion.sprites[0]?.id === sprite.id : !sprite.variant;
+  const variant = sprite.variant === "-auto" ? "sprite automatico" : primary ? "sprite principale"
+    : sprite.variant ? `variante alternativa "${sprite.variant}"` : "sprite senza suffisso";
   const lines = [
     "TCG Fusion Studio — dati e crediti dell'illustrazione",
     "=".repeat(52),
@@ -24,7 +28,7 @@ export function buildCreditsText({ fusion, sprite, idea, job, illustration, expo
     `  Nome:            ${fusion.name}`,
     `  Testa (head):    ${fusion.head.name} (#${fusion.head.id})`,
     `  Corpo (body):    ${fusion.body.name} (#${fusion.body.id})`,
-    `  Sprite:          ${sprite.id}${sprite.variant ? ` (variante alternativa "${sprite.variant}")` : " (sprite principale)"}`,
+    `  Sprite:          ${originalId} (${variant})`,
     "",
     "CREDITI SPRITE ORIGINALE",
     `  Artista/i:       ${artists}`,

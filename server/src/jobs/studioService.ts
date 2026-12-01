@@ -242,7 +242,7 @@ export class StudioService {
       let group = groups.get(idea.sprite_id);
       if (!group) {
         const { file: _file, ...sprite } = this.catalog.getSprite(idea.sprite_id);
-        group = { fusion: this.catalog.getFusion(idea.head_id, idea.body_id), sprite, ideas: [] };
+        group = { fusion: this.catalog.getFusion(idea.head_id, idea.body_id, sprite.source), sprite, ideas: [] };
         groups.set(idea.sprite_id, group);
       }
       group.ideas.push({

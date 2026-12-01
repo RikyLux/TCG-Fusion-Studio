@@ -74,6 +74,20 @@ describe("PFI-002 · randomizzazione", () => {
       expect(catalog.random({ bodyId: 5 }).bodyId).toBe(5);
     }
   });
+
+  it("filtra le coppie solo automatiche e mantiene quelle con entrambe le versioni", async () => {
+    db.run("UPDATE fusion_sprites SET variant = '-auto' WHERE head_id = 1 OR body_id = 1");
+    db.run("UPDATE fusion_sprites SET variant = '' WHERE id = '1.2' OR id = '4.1'");
+    db.run(`INSERT INTO fusion_sprites (id, head_id, body_id, variant, file, source)
+      SELECT '1.2-auto', head_id, body_id, '-auto', file, source FROM fusion_sprites WHERE id = '1.2'`);
+    expect(await catalog.randomAvailable({ headId: 1 }, undefined, true)).toEqual({ headId: 1, bodyId: 2 });
+    expect(await catalog.randomAvailable({ bodyId: 1 }, undefined, true)).toEqual({ headId: 4, bodyId: 1 });
+    expect(await catalog.randomAvailable({ headId: 1, bodyId: 3 })).toEqual({ headId: 1, bodyId: 3 });
+    await expect(catalog.randomAvailable({ headId: 1, bodyId: 3 }, undefined, true))
+      .rejects.toMatchObject({ code: "no_fusion_available" });
+    const { partners } = await catalog.fusionPartners("body", 1);
+    expect(partners).toMatchObject({ 2: "custom", 3: "automatic", 4: "missing" });
+  });
 });
 
 describe("PFI-003/004 · idee e coda", () => {

@@ -1,133 +1,221 @@
 import clsx from "clsx";
-import { ChevronDown, Search } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { Pokemon } from "../api/types";
+import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useFusionPartners } from "../api/hooks";
+import type { FusionAvailability, FusionSide, Pokemon } from "../api/types";
 import { pad3 } from "../lib/format";
 import { SpriteImage } from "./SpriteImage";
+import { Button } from "./ui/Button";
+import { Modal } from "./ui/Modal";
 
 interface PokemonPickerProps {
   pokemon: Pokemon[];
   value: Pokemon | undefined;
+  partner: Pokemon | undefined;
+  side: FusionSide;
   onChange: (pokemon: Pokemon) => void;
-  label: string;
   disabled?: boolean;
 }
 
-const MAX_RESULTS = 80;
-
-function matches(p: Pokemon, query: string) {
-  const q = query.trim().toLowerCase().replace(/^#/, "");
-  if (!q) return true;
-  if (/^\d+$/.test(q)) return String(p.id).startsWith(q);
-  return p.name.toLowerCase().includes(q);
+type AvailabilityFilter = "any" | FusionAvailability;
+type Sort = "id" | "name" | "custom";
+interface Filters {
+  query: string;
+  types: string[];
+  availability: AvailabilityFilter;
+  minCustom: number;
+  sort: Sort;
 }
 
-/** Combobox con ricerca per nome o ID e navigazione da tastiera. */
-export function PokemonPicker({ pokemon, value, onChange, label, disabled }: PokemonPickerProps) {
+const INITIAL_FILTERS: Filters = { query: "", types: [], availability: "any", minCustom: 0, sort: "id" };
+const compactViewport = window.matchMedia("(min-width: 761px) and (max-height: 570px)");
+function watchCompactViewport(callback: () => void) {
+  compactViewport.addEventListener("change", callback);
+  return () => compactViewport.removeEventListener("change", callback);
+}
+const TYPE_NAMES: Record<string, string> = {
+  normal: "Normale", fire: "Fuoco", water: "Acqua", electric: "Elettro", grass: "Erba", ice: "Ghiaccio",
+  fighting: "Lotta", poison: "Veleno", ground: "Terra", flying: "Volante", psychic: "Psico", bug: "Coleottero",
+  rock: "Roccia", ghost: "Spettro", dragon: "Drago", dark: "Buio", steel: "Acciaio", fairy: "Folletto", stellar: "Astrale",
+};
+const AVAILABILITY: Record<FusionAvailability, string> = {
+  custom: "Sprite custom", automatic: "Solo automatico", missing: "Sprite assente",
+};
+const typeName = (type: string) => TYPE_NAMES[type] ?? type;
+const normalize = (value: string) => value.toLocaleLowerCase("it").normalize("NFD").replace(/\p{Diacritic}/gu, "");
+
+function matches(pokemon: Pokemon, query: string) {
+  const name = normalize(pokemon.name);
+  return normalize(query).trim().split(/\s+/).every((term) => {
+    const id = term.replace(/^#/, "");
+    if (/^\d+$/.test(id)) return String(pokemon.id).startsWith(id) || pad3(pokemon.id).startsWith(id);
+    return name.includes(term);
+  });
+}
+
+export function PokemonPicker({ pokemon, value, partner, side, onChange, disabled }: PokemonPickerProps) {
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const [page, setPage] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLUListElement>(null);
-  const listId = useId();
+  const firstResultRef = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  const { data: compatibility, isFetching, isError } = useFusionPartners(side, partner?.id, open);
+  const title = side === "head" ? "Cerca Pokémon per la testa" : "Cerca Pokémon per il corpo";
+  const pageSize = useSyncExternalStore(watchCompactViewport, () => compactViewport.matches) ? 8 : 12;
 
-  const results = useMemo(() => pokemon.filter((p) => matches(p, query)).slice(0, MAX_RESULTS), [pokemon, query]);
-
-  useEffect(() => {
-    if (!open) return;
-    inputRef.current?.focus();
-    const onPointer = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    return () => document.removeEventListener("pointerdown", onPointer);
-  }, [open]);
-
-  useEffect(() => setActive(0), [query]);
-
-  useEffect(() => {
-    listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [active]);
-
-  const select = (p: Pokemon) => {
-    onChange(p);
-    setOpen(false);
-    setQuery("");
-  };
-
-  const onKeyDown = (event: React.KeyboardEvent) => {
-    switch (event.key) {
-      case "ArrowDown":
-        event.preventDefault();
-        setActive((i) => Math.min(results.length - 1, i + 1));
-        break;
-      case "ArrowUp":
-        event.preventDefault();
-        setActive((i) => Math.max(0, i - 1));
-        break;
-      case "Enter":
-        event.preventDefault();
-        if (results[active]) select(results[active]);
-        break;
-      case "Escape":
-        setOpen(false);
-        break;
+  const types = useMemo(() => [...new Set(pokemon.flatMap((entry) => entry.types ?? []))]
+    .sort((a, b) => typeName(a).localeCompare(typeName(b), "it")), [pokemon]);
+  const hasCoverage = pokemon.some((entry) => entry.customFusions !== undefined);
+  const results = useMemo(() => {
+    const visible = pokemon.filter((entry) =>
+      matches(entry, filters.query) &&
+      filters.types.every((type) => entry.types?.includes(type)) &&
+      (filters.minCustom === 0 || (entry.customFusions?.[side] ?? 0) >= filters.minCustom) &&
+      (filters.availability === "any" || compatibility?.partners[entry.id] === filters.availability),
+    );
+    if (filters.sort === "name") return visible.sort((a, b) => a.name.localeCompare(b.name, "it") || a.id - b.id);
+    if (filters.sort === "custom") {
+      return visible.sort((a, b) => (b.customFusions?.[side] ?? -1) - (a.customFusions?.[side] ?? -1) || a.id - b.id);
     }
+    return visible;
+  }, [pokemon, side, filters, compatibility]);
+
+  const pageCount = Math.max(1, Math.ceil(results.length / pageSize));
+  const currentPage = Math.min(page, pageCount - 1);
+  const displayed = results.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  const update = (patch: Partial<Filters>) => {
+    setPage(0);
+    setFilters((current) => ({ ...current, ...patch }));
+  };
+  const select = (entry: Pokemon) => {
+    onChange(entry);
+    close();
+  };
+  const showPicker = () => {
+    setFilters(INITIAL_FILTERS);
+    setPage(0);
+    setOpen(true);
   };
 
   return (
-    <div className="picker" ref={rootRef}>
-      <button
-        type="button"
-        className="picker__trigger"
-        onClick={() => setOpen((o) => !o)}
-        disabled={disabled}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-label={`${label}: ${value?.name ?? "nessuna selezione"}`}
-      >
-        <Search size={15} />
-        <span>Cerca per nome o ID</span>
-        <ChevronDown size={15} className="picker__chevron" />
-      </button>
+    <div className="picker">
+      <Button className="picker__trigger" icon={<Search size={16} />} onClick={showPicker} disabled={disabled}
+        aria-haspopup="dialog" aria-expanded={open} aria-label={title}>
+        Cerca
+      </Button>
 
-      {open && (
-        <div className="picker__popover" onKeyDown={onKeyDown}>
-          <div className="picker__search">
-            <Search size={15} />
-            <input
-              ref={inputRef}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="es. Embrix oppure 12"
-              role="combobox"
-              aria-controls={listId}
-              aria-expanded
-              aria-activedescendant={results[active] ? `${listId}-${results[active].id}` : undefined}
-            />
-          </div>
-          <ul className="picker__list" role="listbox" id={listId} ref={listRef} aria-label={label}>
-            {results.length === 0 && <li className="picker__empty">Nessun risultato per “{query}”</li>}
-            {results.map((p, index) => (
-              <li
-                key={p.id}
-                id={`${listId}-${p.id}`}
-                data-index={index}
-                role="option"
-                aria-selected={p.id === value?.id}
-                className={clsx("picker__option", index === active && "is-active", p.id === value?.id && "is-selected")}
-                onMouseEnter={() => setActive(index)}
-                onClick={() => select(p)}
-              >
-                <SpriteImage src={p.spriteUrl} alt={p.name} size={36} />
-                <span className="picker__name">{p.name}</span>
-                <span className="picker__id">#{pad3(p.id)}</span>
-              </li>
-            ))}
-          </ul>
+      <Modal open={open} onClose={close} title={title} size="full" className="picker-modal" initialFocus={inputRef}>
+        <div className="picker__layout">
+          <aside className="picker__filters" aria-label="Filtri Pokémon">
+            <div className="picker__filter-heading">
+              <h3>Filtri</h3>
+              <Button variant="ghost" size="sm" onClick={() => update(INITIAL_FILTERS)}>Azzera</Button>
+            </div>
+            {partner && (
+              <label className="picker__field">
+                <span>Con {partner.name}</span>
+                <select value={filters.availability} onChange={(event) => update({ availability: event.target.value as AvailabilityFilter })}>
+                  <option value="any">Tutte le combinazioni</option>
+                  {Object.entries(AVAILABILITY).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+                {isFetching && <small role="status">Verifica combinazioni…</small>}
+                {compatibility && !compatibility.complete && <small>Disponibilità limitata alle coppie in cache</small>}
+                {isError && <small>Disponibilità temporaneamente irraggiungibile</small>}
+              </label>
+            )}
+            {hasCoverage && (
+              <label className="picker__field">
+                <span>Numero di fusioni custom</span>
+                <select value={filters.minCustom} onChange={(event) => update({ minCustom: Number(event.target.value) })}>
+                  <option value={0}>Qualsiasi</option>
+                  {[1, 100, 300, 500].map((count) => <option key={count} value={count}>Almeno {count}</option>)}
+                </select>
+              </label>
+            )}
+            {types.length > 0 && (
+              <fieldset className="picker__type-filter">
+                <legend>Tipi Pokémon</legend>
+                <small>Abbina tutti i tipi selezionati</small>
+                <div>
+                  {types.map((type) => {
+                    const selected = filters.types.includes(type);
+                    return (
+                      <button key={type} type="button" className="picker__type" data-type={type} aria-pressed={selected}
+                        onClick={() => update({ types: selected ? filters.types.filter((value) => value !== type) : [...filters.types, type] })}>
+                        {typeName(type)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            )}
+          </aside>
+
+          <section className="picker__results" aria-label="Risultati Pokémon">
+            <div className="picker__toolbar">
+              <label className="picker__search">
+                <Search size={18} />
+                <input ref={inputRef} type="search" value={filters.query} onChange={(event) => update({ query: event.target.value })}
+                  placeholder="Nome o numero Pokédex" aria-label="Nome o numero Pokédex"
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && displayed[0]) select(displayed[0]);
+                    if (event.key === "ArrowDown" && displayed.length) {
+                      event.preventDefault();
+                      firstResultRef.current?.focus();
+                    }
+                  }} />
+              </label>
+              <label className="picker__sort">
+                <span>Ordina per</span>
+                <select value={filters.sort} onChange={(event) => update({ sort: event.target.value as Sort })}>
+                  <option value="id">Numero Pokédex</option>
+                  <option value="name">Nome</option>
+                  {hasCoverage && <option value="custom">Più fusioni custom</option>}
+                </select>
+              </label>
+            </div>
+
+            {displayed.length === 0 ? (
+              <p className="picker__empty">{isFetching && filters.availability !== "any"
+                ? "Caricamento delle combinazioni…" : "Nessun Pokémon corrisponde ai filtri."}</p>
+            ) : (
+              <ul className="picker__grid">
+                {displayed.map((entry, index) => {
+                  const state = compatibility?.partners[entry.id];
+                  const selected = value?.id === entry.id;
+                  return (
+                    <li key={entry.id}>
+                      <button ref={index === 0 ? firstResultRef : undefined} type="button" className={clsx("picker__option", selected && "is-selected")}
+                        aria-pressed={selected} onClick={() => select(entry)}>
+                        <SpriteImage className="picker__sprite" src={entry.spriteUrl} alt="" />
+                        <span className="picker__identity">
+                          <span className="picker__id">#{pad3(entry.id)}</span>
+                          <strong>{entry.name}</strong>
+                          <span className="picker__types">
+                            {entry.types?.map((type) => <span className="picker__type" data-type={type} key={type}>{typeName(type)}</span>)}
+                          </span>
+                          {state && <small className="picker__availability" data-availability={state}>{AVAILABILITY[state]}</small>}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <div className="picker__pagination">
+              <span role="status">{results.length} {results.length === 1 ? "Pokémon trovato" : "Pokémon trovati"}</span>
+              {pageCount > 1 && <div>
+                <Button size="sm" iconOnly icon={<ChevronLeft size={17} />} disabled={currentPage === 0}
+                  onClick={() => setPage(currentPage - 1)}>Pagina precedente</Button>
+                <span className="mono">{currentPage + 1} / {pageCount}</span>
+                <Button size="sm" iconOnly icon={<ChevronRight size={17} />} disabled={currentPage + 1 >= pageCount}
+                  onClick={() => setPage(currentPage + 1)}>Pagina successiva</Button>
+              </div>}
+            </div>
+          </section>
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

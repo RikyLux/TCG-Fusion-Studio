@@ -4,7 +4,7 @@ import type { FusionSprite, GalleryIdea, Illustration, Job } from "../../api/typ
 import { SpriteImage } from "../../components/SpriteImage";
 import { Badge } from "../../components/ui/Badge";
 import { Modal } from "../../components/ui/Modal";
-import { formatCost, providerLabel, reviewLabel, variantLabel } from "../../lib/format";
+import { formatCost, formatSpriteId, providerLabel, reviewLabel, variantLabel } from "../../lib/format";
 
 interface CompareDialogProps {
   illustration: Illustration;
@@ -45,7 +45,7 @@ export function CompareDialog({ illustration, idea, sprite, onClose }: CompareDi
             ) : (
               <SpriteImage src={sprite.url} alt="Sprite di riferimento" className="compare__sprite" />
             )}
-            <figcaption>{compared ? describe(compared) : `Sprite di riferimento ${sprite.id}`}</figcaption>
+            <figcaption>{compared ? describe(compared) : `Sprite di riferimento ${formatSpriteId(sprite.id)}`}</figcaption>
           </figure>
         </div>
 

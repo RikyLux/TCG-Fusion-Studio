@@ -19,14 +19,18 @@ export interface DatasetSnapshot {
   source: string;
   pokemon: SourcePokemon[];
   fusionSprites: SourceFusionSprite[];
+  fusions?: SourceFusion[];
   warnings: string[];
 }
 
-/**
- * Adapter verso una sorgente del dataset di Infinite Fusion.
- * Non esiste un'API pubblica verificata (vedi README → "Sorgente dati"):
- * le implementazioni leggono file locali, mai via scraping.
- */
+export interface SourceFusion {
+  headId: number;
+  bodyId: number;
+  name: string;
+  primaryVariant: string | null;
+}
+
+/** Adapter verso una sorgente del dataset di Infinite Fusion. */
 export interface DataSource {
   readonly id: string;
   readonly label: string;

@@ -13,7 +13,7 @@ npm install
 npm run dev
 ```
 
-- Interfaccia: http://localhost:5173 (se la porta è occupata Vite sceglie la successiva: guarda il log)
+- Interfaccia: http://localhost:5175 (se la porta è occupata Vite sceglie la successiva: guarda il log)
 - API: http://localhost:8787
 
 Per le generazioni reali copia `.env.example` in `.env` e inserisci `OPENAI_API_KEY` e/o `GOOGLE_API_KEY`. Ogni provider senza chiave resta in modalità mock, indipendentemente dall'altro.
@@ -27,7 +27,7 @@ npm run start -w server   # http://localhost:8787
 
 ## Flusso
 
-1. **Explorer**: l'app propone una coppia testa + corpo. Puoi cercare per nome o ID, bloccare un lato, randomizzare uno o entrambi, invertire l'ordine (A+B ≠ B+A) e scegliere tra gli sprite alternativi. Scorciatoie: `A` accetta, `X` rifiuta, `R` randomizza, `S` inverti.
+1. **Explorer**. Blocca un lato, randomizza uno o entrambi, inverti testa e corpo e sfoglia le varianti con le frecce. La spunta **Solo fusioni con sprite custom** si applica a tutte le scelte casuali. Su FusionDex la finestra **Cerca** filtra per nome, ID, tipo, numero di fusioni custom e disponibilità di sprite per l'altro Pokémon. Usa `A` per accettare, `X` per scartare, `R` per randomizzare e `S` per invertire.
 2. **Accept** apre il configuratore sull'ID esatto dello sprite scelto. **Reject** propone una nuova coppia senza alcuna richiesta AI.
 3. **Configuratore**: puoi creare una o più idee. Ogni idea è *Guidata da me* (con varianti AI Creative + User Guided) oppure *Decide l'AI*, con quantità e provider (Google, OpenAI o entrambi). L'analisi AI dello sprite suggerisce 1, 3 o 5 concept e i tratti da preservare: tutto è modificabile prima dell'invio, con anteprima del prompt finale e rilevamento dei conflitti.
 4. **Metti in coda**: i job partono in background e tu torni subito all'Explorer, con i lati bloccati mantenuti.
@@ -38,7 +38,7 @@ npm run start -w server   # http://localhost:8787
 
 ```
 server/  Node.js + TypeScript (Express 5, node:sqlite, sharp, zod)
-  src/catalog/     adapter sorgente dati (demo procedurale, import locale) + servizio catalogo
+  src/catalog/     adapter sorgente dati (demo, import locale, FusionDex) + servizio catalogo
   src/prompts/     template versionati (Prompt B/C/D) e builder puri
   src/analysis/    analisi sprite PFI-008: schema zod, retry controllato, cache
   src/providers/   adapter immagini (OpenAI, Google, Mock) dietro un'unica interfaccia
@@ -63,16 +63,27 @@ Scelte principali:
 
 ## Sorgente dati (PFI-001)
 
-Verifica preliminare, dicembre 2026: **non risulta un'API pubblica documentata** per sprite e crediti di Infinite Fusion. Il gioco non ha un sito ufficiale: viene distribuito tramite il Discord ufficiale, e gli sprite custom vengono scaricati dal gioco stesso o tramite un pacchetto offline. Coerentemente con la specifica, il prototipo **non fa scraping** e offre due adapter:
+Per i file del gioco è disponibile l'import locale. FusionDex pubblica il catalogo e i crediti ricavati dagli sprite pack mensili. L'adapter FusionDex usa le schede e le immagini pubbliche del sito. [Informazioni sulla sorgente FusionDex](https://www.fusiondex.org/about/).
 
 | Sorgente | Quando | Note |
 | --- | --- | --- |
-| **Demo** (predefinita) | `IF_DATASET_PATH` vuoto | 24 creature *inventate* generate proceduralmente, con varianti alternative, coppie senza sprite e crediti mancanti, per esercitare tutti i casi. |
 | **Import locale** | `IF_DATASET_PATH=<cartella>` | Legge una copia locale degli sprite, previa verifica delle condizioni d'uso. |
+| **FusionDex** | `fusiondex.json` presente in `data/fusiondex` o in `IF_FUSIONDEX_PATH` | Carica le autofusioni locali e scarica le coppie miste quando vengono aperte nell'Explorer. |
+| **Demo** | In assenza delle altre sorgenti | 24 creature inventate generate proceduralmente, con varianti, coppie senza sprite e crediti mancanti. |
 
-> ⚠️ **Condizioni d'uso e consenso degli artisti.** Gli sprite custom sono opera di artisti della community, e risulta che alcuni abbiano ritirato i propri lavori dal gioco proprio in seguito a polemiche sull'uso dell'AI. Prima di importare sprite reali e usarli come riferimento per la generazione AI, verifica le condizioni d'uso e, idealmente, il consenso degli autori. L'app conserva ed esporta sempre i crediti originali quando disponibili.
+Gli sprite custom sono opera di artisti della community. Le linee guida del gioco richiedono il permesso esplicito per l'uso degli sprite di fusione. L'app conserva ed esporta i crediti disponibili. [Linee guida degli artisti di Pokémon Infinite Fusion](https://hackmd.io/@PIF-Staff/SpritingGuidelines).
 
-### Import del dataset
+### Download da FusionDex
+
+```bash
+npm run download:fusiondex -w server
+```
+
+Il comando scarica le immagini del catalogo base e tutte le varianti pubblicate nelle sezioni [Self Fusions](https://www.fusiondex.org/self-fusions/) e [Triple Fusions](https://www.fusiondex.org/triple-fusions/). Il manifesto `data/fusiondex/fusiondex.json` registra pagine originali, nomi, sprite principali e crediti per variante. Le fusioni triple sono consultabili nei file scaricati. L'Explorer gestisce coppie ordinate.
+
+Al successivo avvio il server importa il manifesto. Quando apri una coppia mista, il server recupera e conserva in locale i suoi sprite, così le visite successive usano la cache. Dopo un nuovo download puoi forzare l'import del manifesto con `npm run import:dataset -w server`.
+
+### Import di una cartella locale
 
 La cartella viene scansionata ricorsivamente:
 

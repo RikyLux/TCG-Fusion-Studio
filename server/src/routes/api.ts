@@ -43,10 +43,15 @@ export function createApiRouter() {
 
   // --- Catalogo (PFI-001) -------------------------------------------------
   router.get("/catalog/info", handle(() => catalog.info()));
-  router.get("/catalog/pokemon", handle(() => catalog.listPokemon()));
+  router.get("/catalog/pokemon", handle(() => catalog.listPokemonForSearch()));
+  router.get("/catalog/pokemon/:id/partners", handle((req) => catalog.fusionPartners(
+    z.enum(["head", "body"]).parse(req.query.side), intParam(req.params.id, "id"),
+  )));
   router.get(
     "/catalog/pokemon/:id/sprite",
-    handle((req, res) => res.sendFile(catalog.pokemonSpriteFile(intParam(req.params.id, "id")), { maxAge: "7d" })),
+    handle((req, res) => res.sendFile(catalog.pokemonSpriteFile(
+      intParam(req.params.id, "id"), typeof req.query.source === "string" ? req.query.source : undefined,
+    ), { maxAge: "7d" })),
   );
   router.get(
     "/catalog/sprites/:id/image",
@@ -59,15 +64,16 @@ export function createApiRouter() {
     handle((req) => {
       const excludeHead = optionalInt(req.query.excludeHead);
       const excludeBody = optionalInt(req.query.excludeBody);
-      return catalog.random(
+      return catalog.randomAvailable(
         { headId: optionalInt(req.query.headId), bodyId: optionalInt(req.query.bodyId) },
         excludeHead !== undefined && excludeBody !== undefined ? { headId: excludeHead, bodyId: excludeBody } : undefined,
+        req.query.customOnly === "true",
       );
     }),
   );
   router.get(
     "/fusions/:headId/:bodyId",
-    handle((req) => catalog.getFusion(intParam(req.params.headId, "headId"), intParam(req.params.bodyId, "bodyId"))),
+    handle((req) => catalog.resolveFusion(intParam(req.params.headId, "headId"), intParam(req.params.bodyId, "bodyId"))),
   );
 
   // --- Analisi e prompt (PFI-003 / PFI-008) --------------------------------
@@ -160,7 +166,7 @@ export function createApiRouter() {
       const job = studio.repo.job(illustration.job_id);
       const idea = studio.repo.idea(illustration.idea_id);
       const sprite = catalog.getSprite(idea.sprite_id);
-      const fusion = catalog.getFusion(idea.head_id, idea.body_id);
+      const fusion = catalog.getFusion(idea.head_id, idea.body_id, sprite.source);
       const baseName = `${fusion.name.replace(/[^\w-]+/g, "_")}_${sprite.id}_v${illustration.version}_${illustration.id.slice(-6)}`;
       const credits = buildCreditsText({ fusion, sprite, idea, job, illustration, exportInfo: result });
       const zip = zipSync({

@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../.env src/index.ts",
     "worker": "tsx --env-file-if-exists=../.env src/worker.ts",
-    "import:dataset": "tsx --env-file-if-exists=../.env src/scripts/importDataset.ts",
+    "import:dataset": "npm run build && node --env-file-if-exists=../.env dist/scripts/importDataset.js",
+    "download:fusiondex": "npm run build && node --env-file-if-exists=../.env dist/scripts/downloadFusionDex.js",
     "build": "tsc -p tsconfig.json",
     "start": "node --env-file-if-exists=../.env dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",

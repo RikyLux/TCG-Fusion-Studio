@@ -1,4 +1,4 @@
-/** Forza il re-import del dataset dalla sorgente configurata (IF_DATASET_PATH oppure demo). */
+/** Forza il re-import del dataset dalla sorgente configurata. */
 import { CatalogService, createDataSource } from "../catalog/catalogService.js";
 
 const source = createDataSource();

@@ -1,4 +1,4 @@
-import type { JobStatus, ProviderId, ReviewStatus, VariantKind } from "../api/types";
+import type { FusionSprite, JobStatus, ProviderId, ReviewStatus, VariantKind } from "../api/types";
 
 /** Chiave di idempotenza generata dal client: lo stesso invio ripetuto non crea duplicati. */
 export const newRequestKey = () => crypto.randomUUID();
@@ -24,6 +24,14 @@ export const formatCost = (value: number | null | undefined) =>
   value === null || value === undefined ? "n/d" : `$${value.toFixed(value < 0.1 ? 3 : 2)}`;
 
 export const formatArtists = (artists: string[] | null) => (artists?.length ? artists.join(", ") : "Crediti non disponibili");
+
+export const formatSpriteId = (id: string) => id.replace(/^fusiondex:/, "");
+
+export function formatSpriteVariant(sprite: FusionSprite, first: boolean) {
+  if (sprite.variant === "-auto") return "Automatico";
+  if (sprite.source === "fusiondex" ? first : !sprite.variant) return "Principale";
+  return sprite.variant ? `Variante ${sprite.variant.toUpperCase()}` : "Sprite senza suffisso";
+}
 
 export const pad3 = (n: number) => String(n).padStart(3, "0");
 

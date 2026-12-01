@@ -3,6 +3,8 @@ import type {
   CatalogInfo,
   ExportPreview,
   Fusion,
+  FusionPartners,
+  FusionSide,
   GalleryFusion,
   Idea,
   IdeaInput,
@@ -54,10 +56,12 @@ export const api = {
   catalogInfo: () => request<CatalogInfo>("/catalog/info"),
   pokemon: () => request<Pokemon[]>("/catalog/pokemon"),
   fusion: (headId: number, bodyId: number) => request<Fusion>(`/fusions/${headId}/${bodyId}`),
-  randomFusion: (params: { headId?: number; bodyId?: number; exclude?: { headId: number; bodyId: number } }) => {
+  fusionPartners: (side: FusionSide, fixedId: number) => request<FusionPartners>(`/catalog/pokemon/${fixedId}/partners?side=${side}`),
+  randomFusion: (params: { headId?: number; bodyId?: number; customOnly?: boolean; exclude?: { headId: number; bodyId: number } }) => {
     const search = new URLSearchParams();
     if (params.headId !== undefined) search.set("headId", String(params.headId));
     if (params.bodyId !== undefined) search.set("bodyId", String(params.bodyId));
+    if (params.customOnly) search.set("customOnly", "true");
     if (params.exclude) {
       search.set("excludeHead", String(params.exclude.headId));
       search.set("excludeBody", String(params.exclude.bodyId));

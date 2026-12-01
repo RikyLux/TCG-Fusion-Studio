@@ -44,6 +44,7 @@ export const config = {
   dataset: {
     /** Cartella locale con gli sprite importati da una copia del gioco (vedi README). */
     localPath: env("IF_DATASET_PATH"),
+    fusionDexPath: path.resolve(projectRoot, env("IF_FUSIONDEX_PATH", "data/fusiondex")!),
   },
 
   openai: {

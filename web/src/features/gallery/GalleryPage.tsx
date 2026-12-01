@@ -8,7 +8,7 @@ import { Badge } from "../../components/ui/Badge";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Segmented } from "../../components/ui/Segmented";
 import { Spinner } from "../../components/ui/Spinner";
-import { formatArtists, providerLabel, timeAgo, variantLabel } from "../../lib/format";
+import { formatArtists, formatSpriteId, providerLabel, timeAgo, variantLabel } from "../../lib/format";
 import { CompareDialog } from "./CompareDialog";
 import { EditDialog, ExportDialog, RegenerateDialog } from "./dialogs";
 import { buildLineages, matchesReviewFilter } from "./lineage";
@@ -109,7 +109,7 @@ function FusionGroup({ group, ...rest }: { group: GalleryFusion; reviewFilter: R
         <div>
           <h2>{group.fusion.name}</h2>
           <p className="muted small">
-            {group.fusion.head.name} + {group.fusion.body.name} · <span className="mono">{group.sprite.id}</span> · {formatArtists(group.sprite.artists)}
+            {group.fusion.head.name} + {group.fusion.body.name} · <span className="mono">{formatSpriteId(group.sprite.id)}</span> · {formatArtists(group.sprite.artists)}
           </p>
         </div>
         <div className="fusion-group__stats">

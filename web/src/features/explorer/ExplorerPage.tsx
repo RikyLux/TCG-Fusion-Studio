@@ -16,7 +16,8 @@ export function ExplorerPage() {
   const head = pokemon.find((p) => p.id === explorer.headId);
   const body = pokemon.find((p) => p.id === explorer.bodyId);
   const bothLocked = locks.head && locks.body;
-  const canAccept = !!sprite && !!fusion && !explorer.loading;
+  const canAccept = !!sprite && !!fusion && !explorer.loading && !randomizing;
+  const canSwap = head !== undefined && body !== undefined && !randomizing;
 
   // Accept conserva l'esatto riferimento selezionato: l'ID dello sprite (variante inclusa).
   const accept = () => sprite && navigate(`/studio/${encodeURIComponent(sprite.id)}`);
@@ -26,12 +27,12 @@ export function ExplorerPage() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      if (target.closest("input, textarea, [role=dialog]") || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (target.closest("input, textarea, select, [role=dialog]") || event.metaKey || event.ctrlKey || event.altKey || event.repeat || randomizing) return;
       const key = event.key.toLowerCase();
       if (key === "a" && canAccept) accept();
       else if (key === "x" && !bothLocked) reject();
       else if (key === "r" && !bothLocked) void explorer.randomizeUnlocked();
-      else if (key === "s") explorer.swap();
+      else if (key === "s" && canSwap) explorer.swap();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -39,18 +40,18 @@ export function ExplorerPage() {
 
   return (
     <div className="page explorer">
-      <header className="page__header">
-        <div>
-          <span className="eyebrow">Fusion Explorer</span>
-          <h1>Trova la prossima illustrazione</h1>
-        </div>
-        <p className="page__lede">Blocca un lato, randomizza l'altro, scambia l'ordine. Accetta solo ciò che vale una carta.</p>
+      <header className="explorer__header">
+        <h1>Fusion Explorer</h1>
+        <p className="shortcuts muted">
+          <span><kbd>A</kbd> Accetta</span><span><kbd>X</kbd> Scarta</span><span><kbd>R</kbd> Randomizza</span><span><kbd>S</kbd> Inverti</span>
+        </p>
       </header>
 
       <div className="explorer__grid">
         <SideCard
           side="head"
           pokemon={head}
+          partner={body}
           allPokemon={pokemon}
           locked={locks.head}
           busy={randomizing}
@@ -59,16 +60,13 @@ export function ExplorerPage() {
           onChoose={(id) => explorer.choose("head", id)}
         />
 
-        <div className="explorer__center">
-          <FusionStage fusion={fusion} sprite={sprite} loading={explorer.loading} error={explorer.error} onSelectSprite={explorer.selectSprite} />
-          <Button className="explorer__swap" variant="ghost" icon={<ArrowLeftRight size={16} />} onClick={explorer.swap}>
-            Inverti testa e corpo
-          </Button>
-        </div>
+        <FusionStage fusion={fusion} sprite={sprite} loading={explorer.loading || (!fusion && randomizing)}
+          error={explorer.error} onSelectSprite={explorer.selectSprite} />
 
         <SideCard
           side="body"
           pokemon={body}
+          partner={head}
           allPokemon={pokemon}
           locked={locks.body}
           busy={randomizing}
@@ -78,28 +76,31 @@ export function ExplorerPage() {
         />
       </div>
 
-      <div className="decision-bar">
-        <Button variant="danger" size="lg" icon={<X size={20} />} onClick={reject} disabled={bothLocked || randomizing}>
-          Reject
+      <footer className="explorer__footer">
+        <div className="explorer__preferences">
+          <label className="explorer__custom">
+            <input type="checkbox" checked={explorer.customOnly} disabled={randomizing}
+              onChange={(event) => explorer.setCustomOnly(event.target.checked)} />
+            <span>Solo fusioni con sprite custom</span>
+          </label>
+          {explorer.randomError && <p className="explorer__error" role="alert">{explorer.randomError}</p>}
+        </div>
+        <div className="decision-bar">
+          <Button variant="danger" icon={<X size={18} />} onClick={reject} disabled={bothLocked || randomizing}>
+            Scarta
+          </Button>
+          <Button variant="secondary" icon={<Dices size={18} />} onClick={() => void explorer.randomizeUnlocked()}
+            loading={randomizing} disabled={bothLocked} title={bothLocked ? "Sblocca almeno un lato per randomizzare" : undefined}>
+            Randomizza
+          </Button>
+          <Button variant="success" icon={<Check size={18} />} onClick={accept} disabled={!canAccept}>
+            Accetta
+          </Button>
+        </div>
+        <Button className="explorer__swap" variant="ghost" icon={<ArrowLeftRight size={16} />} onClick={explorer.swap} disabled={!canSwap}>
+          Inverti testa e corpo
         </Button>
-        <Button
-          variant="ghost"
-          size="lg"
-          icon={<Dices size={20} />}
-          onClick={() => void explorer.randomizeUnlocked()}
-          loading={randomizing}
-          disabled={bothLocked}
-          title={bothLocked ? "Sblocca almeno un lato per randomizzare" : undefined}
-        >
-          Randomizza
-        </Button>
-        <Button variant="success" size="lg" icon={<Check size={20} />} onClick={accept} disabled={!canAccept}>
-          Accept
-        </Button>
-      </div>
-      <p className="shortcuts muted">
-        Scorciatoie: <kbd>A</kbd> accetta · <kbd>X</kbd> rifiuta · <kbd>R</kbd> randomizza · <kbd>S</kbd> inverti
-      </p>
+      </footer>
     </div>
   );
 }

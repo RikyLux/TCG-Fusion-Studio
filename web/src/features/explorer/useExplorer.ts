@@ -1,13 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { api } from "../../api/client";
 import { useFusion } from "../../api/hooks";
-import type { Fusion, FusionSprite } from "../../api/types";
+import type { Fusion, FusionSide, FusionSprite } from "../../api/types";
 
-export type Side = "head" | "body";
+export type Side = FusionSide;
 type Locks = Record<Side, boolean>;
 
 const LOCKS_KEY = "tfs.explorer.locks";
+const CUSTOM_ONLY_KEY = "tfs.explorer.customOnly";
+
+function readCustomOnly() {
+  try {
+    return localStorage.getItem(CUSTOM_ONLY_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
 
 function readLocks(): Locks {
   try {
@@ -32,8 +41,10 @@ export function useExplorer() {
   const bodyId = toInt(params.get("b"));
   const selectedSpriteId = params.get("s");
   const [locks, setLocks] = useState<Locks>(readLocks);
+  const [customOnly, setCustomOnly] = useState(readCustomOnly);
   const [randomizing, setRandomizing] = useState(false);
   const [randomError, setRandomError] = useState<string | null>(null);
+  const pendingRandom = useRef(false);
 
   const fusionQuery = useFusion(headId, bodyId);
   // keepPreviousData mostra la fusione precedente durante il caricamento: la usiamo solo se corrisponde alla coppia.
@@ -53,29 +64,44 @@ export function useExplorer() {
     }
   }, [locks]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(CUSTOM_ONLY_KEY, String(customOnly));
+    } catch {
+      /* ignora */
+    }
+  }, [customOnly]);
+
   const setPair = useCallback(
-    (head: number, body: number) => setParams({ h: String(head), b: String(body) }, { replace: false }),
+    (head: number, body: number) => {
+      setRandomError(null);
+      setParams({ h: String(head), b: String(body) }, { replace: false });
+    },
     [setParams],
   );
 
   const randomize = useCallback(
     async (fixed: Partial<Record<Side, number>>) => {
+      if (pendingRandom.current) return;
+      pendingRandom.current = true;
       setRandomizing(true);
       setRandomError(null);
       try {
         const pair = await api.randomFusion({
           headId: fixed.head,
           bodyId: fixed.body,
+          customOnly,
           exclude: headId !== undefined && bodyId !== undefined ? { headId, bodyId } : undefined,
         });
         setPair(pair.headId, pair.bodyId);
       } catch (error) {
         setRandomError((error as Error).message);
       } finally {
+        pendingRandom.current = false;
         setRandomizing(false);
       }
     },
-    [headId, bodyId, setPair],
+    [headId, bodyId, customOnly, setPair],
   );
 
   /** Randomizza tutto ciò che non è bloccato. */
@@ -90,8 +116,11 @@ export function useExplorer() {
 
   /** Randomizza un solo lato mantenendo fisso l'altro. */
   const randomizeSide = useCallback(
-    (side: Side) => randomize(side === "head" ? { body: bodyId } : { head: headId }),
-    [randomize, headId, bodyId],
+    (side: Side) => {
+      if (locks[side]) return;
+      return randomize(side === "head" ? { body: bodyId } : { head: headId });
+    },
+    [randomize, headId, bodyId, locks],
   );
 
   const choose = useCallback(
@@ -138,8 +167,11 @@ export function useExplorer() {
     fusion,
     sprite,
     locks,
+    customOnly,
+    setCustomOnly,
     loading: fusionQuery.isFetching && !fusion,
-    error: fusionQuery.error ?? (randomError ? new Error(randomError) : null),
+    error: fusionQuery.error,
+    randomError,
     randomizing,
     randomizeUnlocked,
     randomizeSide,

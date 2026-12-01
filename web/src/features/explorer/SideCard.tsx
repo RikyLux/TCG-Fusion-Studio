@@ -10,6 +10,7 @@ import type { Side } from "./useExplorer";
 interface SideCardProps {
   side: Side;
   pokemon: Pokemon | undefined;
+  partner: Pokemon | undefined;
   allPokemon: Pokemon[];
   locked: boolean;
   busy: boolean;
@@ -18,20 +19,12 @@ interface SideCardProps {
   onChoose: (id: number) => void;
 }
 
-const sideCopy: Record<Side, { title: string; hint: string }> = {
-  head: { title: "Testa", hint: "Determina testa e tratti del viso" },
-  body: { title: "Corpo", hint: "Determina corpo e colori" },
-};
-
-export function SideCard({ side, pokemon, allPokemon, locked, busy, onToggleLock, onRandomize, onChoose }: SideCardProps) {
-  const copy = sideCopy[side];
+export function SideCard({ side, pokemon, partner, allPokemon, locked, busy, onToggleLock, onRandomize, onChoose }: SideCardProps) {
+  const title = side === "head" ? "Testa" : "Corpo";
   return (
-    <section className={clsx("side-card", locked && "is-locked")} aria-label={copy.title}>
+    <section className={clsx("side-card", locked && "is-locked")} aria-label={title}>
       <header className="side-card__header">
-        <div>
-          <span className="eyebrow">{copy.title}</span>
-          <p className="side-card__hint">{copy.hint}</p>
-        </div>
+        <h2>{title}</h2>
         <Button
           variant={locked ? "primary" : "ghost"}
           size="sm"
@@ -39,13 +32,14 @@ export function SideCard({ side, pokemon, allPokemon, locked, busy, onToggleLock
           icon={locked ? <Lock size={16} /> : <LockOpen size={16} />}
           onClick={onToggleLock}
           aria-pressed={locked}
+          disabled={busy}
         >
-          {locked ? "Sblocca" : "Blocca"}
+          {`${locked ? "Sblocca" : "Blocca"} ${title.toLowerCase()}`}
         </Button>
       </header>
 
       <div className="side-card__sprite">
-        <SpriteImage src={pokemon?.spriteUrl} alt={pokemon?.name ?? "Pokémon"} size="100%" />
+        <SpriteImage src={pokemon?.spriteUrl} alt={pokemon?.name ?? "Pokémon"} />
       </div>
 
       <div className="side-card__identity">
@@ -54,9 +48,9 @@ export function SideCard({ side, pokemon, allPokemon, locked, busy, onToggleLock
       </div>
 
       <div className="side-card__controls">
-        <PokemonPicker pokemon={allPokemon} value={pokemon} onChange={(p) => onChoose(p.id)} label={`Seleziona ${copy.title.toLowerCase()}`} disabled={locked} />
+        <PokemonPicker pokemon={allPokemon} value={pokemon} partner={partner} side={side} onChange={(p) => onChoose(p.id)} disabled={locked || busy} />
         <Button iconOnly icon={<Dices size={16} />} onClick={onRandomize} disabled={locked || busy}>
-          {`Randomizza ${copy.title.toLowerCase()}`}
+          {`Randomizza ${title.toLowerCase()}`}
         </Button>
       </div>
     </section>

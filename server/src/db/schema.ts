@@ -12,6 +12,16 @@ CREATE TABLE IF NOT EXISTS pokemon (
   source       TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS pokemon_sources (
+  source       TEXT NOT NULL,
+  id           INTEGER NOT NULL,
+  name         TEXT NOT NULL,
+  name_prefix  TEXT,
+  name_suffix  TEXT,
+  sprite_file  TEXT,
+  PRIMARY KEY (source, id)
+);
+
 CREATE TABLE IF NOT EXISTS fusion_sprites (
   id           TEXT PRIMARY KEY,            -- es. "12.45" oppure "12.45b"
   head_id      INTEGER NOT NULL REFERENCES pokemon(id),
@@ -22,6 +32,14 @@ CREATE TABLE IF NOT EXISTS fusion_sprites (
   source       TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_fusion_sprites_pair ON fusion_sprites(head_id, body_id);
+
+CREATE TABLE IF NOT EXISTS fusiondex_entries (
+  head_id      INTEGER NOT NULL,
+  body_id      INTEGER NOT NULL,
+  name         TEXT NOT NULL,
+  primary_variant TEXT,
+  PRIMARY KEY (head_id, body_id)
+);
 
 CREATE TABLE IF NOT EXISTS ideas (
   id           TEXT PRIMARY KEY,

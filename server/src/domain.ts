@@ -10,6 +10,16 @@ export interface Pokemon {
   id: number;
   name: string;
   spriteUrl: string | null;
+  types?: string[];
+  customFusions?: { head: number; body: number };
+}
+
+export type FusionSide = "head" | "body";
+export type FusionAvailability = "custom" | "automatic" | "missing";
+
+export interface FusionPartners {
+  complete: boolean;
+  partners: Partial<Record<number, FusionAvailability>>;
 }
 
 export interface FusionSprite {
